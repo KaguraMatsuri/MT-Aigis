@@ -57,8 +57,10 @@ function harness(options = {}) {
     fetchBinary: options.fetchBinary || (async () => ({
       headers: { get() { return String(options.totalBytes); } }, body: options.body,
     })),
-    appText(_key, values) { return String(values.percent); },
-    setUpdateState(status, message) { states.push({ status, percent: Number(message) }); },
+    setUpdateState(status, key, _extra, values) {
+      assert.equal(key, 'updateDownloadingPercent');
+      states.push({ status, percent: values.percent });
+    },
     isValidUpdateVersion, matchesSha512, resolveUpdateAssetUrl,
   });
   vm.runInContext(
@@ -163,7 +165,7 @@ test('releases a timed-out update check so the next attempt starts fresh request
     setUpdateState(status) { context.updateState.status = status; },
     debugLog() {},
   });
-  vm.runInContext(section('function formatUpdateError(', 'function parseLatestManifest(') + section('async function fetchTextWithMeta(', 'async function showUpdateNotification(') + section('function checkForUpdates(', 'function isGameContentFrame('), context);
+  vm.runInContext(section('function updateErrorMessageKey(', 'function parseLatestManifest(') + section('async function fetchTextWithMeta(', 'async function showUpdateNotification(') + section('function checkForUpdates(', 'function isGameContentFrame('), context);
   const first = context.checkForUpdates();
   assert.equal(context.checkForUpdates(), first);
   controllers[0].abort();
@@ -195,11 +197,13 @@ function updateCheckHarness(options = {}) {
     },
     async openInstallerAndQuit() { calls.install++; context.setUpdateState('opened', 'updateOpened'); return context.updateState; },
     appText(key) { return key; },
-    setUpdateState(status, message, extra = {}) { context.updateState = { status, message, ...extra }; },
+    setUpdateState(status, message, extra = {}) {
+      context.updateState = { status, message, error: status === 'error' ? message : '', ...extra };
+    },
     debugLog() {},
   });
   vm.runInContext([
-    section('function formatUpdateError(', 'function parseLatestManifest('),
+    section('function updateErrorMessageKey(', 'function parseLatestManifest('),
     section('function compareVersions(', 'async function fetchTextWithMeta('),
     section('function checkForUpdates(', 'function isGameContentFrame('),
   ].join('\n'), context);

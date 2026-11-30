@@ -101,6 +101,7 @@ function native(options = {}, driver) {
   };
   const context = vm.createContext({
     URL, AbortController, defaultConfig,
+    AUTHOR_NAME: 'fixture',
     mainWindow: window, miniWindowMode: null, gameView: view, currentConfig: defaultConfig(),
     gameContentReady: true, gameContentEpoch: 0, gameViewLoadingMasked: false,
     gameViewFallbackHidden: false, overlayState: null, overlayView: overlay, gameClickerSource: clicker,
@@ -109,7 +110,6 @@ function native(options = {}, driver) {
     normalizeZoomFactor() { return 1; }, normalizeScrollLevel() { return 5; },
     normalizeLanguage() { return 'auto'; }, normalizeCustomUrl() { return ''; },
     normalizeTelemetryConsent(value) { return value ?? null; }, isValidInstallationId() { return false; },
-    appText(key) { return key === 'clickerAllow' ? '允许' : '不允许'; },
     effectiveLanguage() { return 'zh'; }, trustedGameNewsUrl(url) { return url || ''; },
     isGameUrl: isAdaptedPage,
     sendToRenderer(channel, state) { messages.push({ channel, state }); },
@@ -118,7 +118,8 @@ function native(options = {}, driver) {
   });
   context.currentConfig.clicker = { ...context.currentConfig.clicker, ...options };
   vm.runInContext([
-    section(main, 'const CLICKER_WARNING =', 'const APP_TEXT ='),
+    section(main, 'const APP_TEXT =', 'app.commandLine.appendSwitch'),
+    section(main, 'function appText(', 'function setUpdateState('),
     section(main, 'function isGameContentFrame(', 'function createWindow('),
     section(main, 'function isGameContainerFrame(', 'function focusGameContainer('),
     section(main, 'function normalizeConfig(', 'function normalizeZoomFactor('),
@@ -172,6 +173,7 @@ function ui(n) {
   }
   const context = vm.createContext({
     clickerState: null, clickerPointerHeld: false, clickerUiKeyHeld: false,
+    currentLanguage: 'zh',
     clickerCpsEditing: false, clickerSettingsRevision: 0,
     byId: node, document: { documentElement: node('root'), activeElement: { tagName: 'BODY' }, addEventListener(type, listener) { documentListeners.set(type, listener); } },
     window: { addEventListener(type, listener) {
@@ -185,7 +187,11 @@ function ui(n) {
       return n.invoke(channel, value);
     } },
   });
-  vm.runInContext(section(sidebar, '  function renderClicker(', '  function updateTotpProgress('), context);
+  vm.runInContext([
+    section(sidebar, '  var scrollLabels =', '  var pingFields ='),
+    section(sidebar, '  function t(', '  function errorText('),
+    section(sidebar, '  function renderClicker(', '  function updateTotpProgress('),
+  ].join('\n'), context);
   context.installClickerControls();
   context.renderClicker(n.context.getPublicClickerState());
   function event(values = {}) { return { code: 'KeyB', key: 'b', isTrusted: true, button: 0, pointerId: 7,
@@ -312,6 +318,26 @@ test('routes a game-frame B request to the same platform warning and retries aft
   n.keyboardFirstUse(); await n.turn(); assert.equal(n.dialogs.length, 1);
   n.respond('allow'); await n.turn();
   assert.equal(n.context.currentConfig.clicker.acknowledged, true);
+});
+
+test('localizes the first-use warning and shortcut in every supported language', async () => {
+  const expected = {
+    zh: ['跳过剧情[B]', '设置页'],
+    'zh-Hant': ['跳過劇情[B]', '設定頁'],
+    en: ['Skip Story[B]', 'Settings'],
+    ja: ['ストーリースキップ[B]', '設定'],
+  };
+  for (const [language, [title, word]] of Object.entries(expected)) {
+    const n = native(); await n.ready();
+    n.context.effectiveLanguage = () => language;
+    const pending = n.invoke('clicker:hold', true); await n.turn();
+    const warning = n.dialogs.at(-1).config;
+    assert.equal(warning.language, language);
+    assert.equal(warning.title, title);
+    assert.match(warning.body, new RegExp(word));
+    n.respond('deny');
+    await pending;
+  }
 });
 
 test('persists denial, hides the button, restores B, and warns again after re-enabling an unacknowledged feature', async () => {
@@ -821,12 +847,12 @@ test('stops child-frame navigation using Electron navigation details and discard
 
 test('uses the approved button and settings labels, native slider bounds, and retains the mute control', () => {
   const html = fs.readFileSync(path.join(root, 'ui/index.html'), 'utf8');
-  assert.match(html, /id="btn-story-skip"[^>]*aria-label="跳过剧情\[B\]"[^>]*aria-keyshortcuts="B"[^>]*>跳过剧情<span/);
+  assert.match(html, /id="btn-story-skip"[^>]*aria-label="跳过剧情\[B\]"[^>]*aria-keyshortcuts="B"[^>]*><span data-i18n="clickerLabel">跳过剧情<\/span>/);
   assert.match(html, /id="story-skip-key">B<\/span>/);
   assert.match(html, /id="clicker-setting-key">B<\/span>/);
   assert.equal((html.match(/class="keyboard-icon" aria-hidden="true"/g) || []).length, 3);
   assert.match(html, /id="clicker-cps"[^>]*min="1"[^>]*max="10"[^>]*step="1"[^>]*value="10"/);
   assert.match(html, /id="btn-mute"/);
-  assert.match(html, /for="clicker-enabled" aria-label="跳过剧情\[B\]">跳过剧情<span/);
+  assert.match(html, /for="clicker-enabled" aria-label="跳过剧情\[B\]"><span data-i18n="clickerLabel">跳过剧情<\/span>/);
   assert.match(html, /for="clicker-cps">CPS</);
 });

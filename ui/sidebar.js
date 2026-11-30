@@ -20,6 +20,7 @@
   var customUrlEditing = false;
   var cookieConfirmTimer = null;
   var currentLanguage = 'zh';
+  var updateStatus = null;
   var telemetryState = null;
   var telemetryConsentRequestPending = false;
   var alwaysOnTopEnabled = false;
@@ -41,9 +42,14 @@
       tabVault: '密码库',
       tabSettings: '设置',
       clientTitle: '千年战争 Aigis',
-      back: 'Back',
-      reload: 'Reload',
-      next: 'Next',
+      back: '后退',
+      reload: '重新加载',
+      next: '前进',
+      clickerLabel: '跳过剧情',
+      clickerBinding: '绑定的按键',
+      miniWindow: '摸鱼模式',
+      miniReveal: '鼠标移动过来显示 移走隐藏',
+      miniOpacity: '透明度',
       custom: '自定义',
       customUrl: '链接',
       networkKicker: '网络',
@@ -120,7 +126,7 @@
       calculating: '计算中',
       unavailable: '不可用',
       unknownRegion: '地区未知',
-      dmmIpWarning: 'DMM 通常要求日本出口 IP，请切换节点后 Reload。',
+      dmmIpWarning: 'DMM 通常要求日本出口 IP，请切换节点后重新加载。',
       networkRefreshed: '网络信息已刷新',
       networkFailed: '检测失败',
       proxyTitle: '自定义代理',
@@ -175,6 +181,11 @@
       back: '上一頁',
       reload: '重新載入',
       next: '下一頁',
+      clickerLabel: '跳過劇情',
+      clickerBinding: '綁定的按鍵',
+      miniWindow: '摸魚模式',
+      miniReveal: '滑鼠移入顯示，移出隱藏',
+      miniOpacity: '透明度',
       custom: '自訂',
       customUrl: '連結',
       networkKicker: '網路',
@@ -307,6 +318,11 @@
       reload: 'Reload',
       next: 'Next',
       custom: 'Custom',
+      clickerLabel: 'Skip Story',
+      clickerBinding: 'Key Binding',
+      miniWindow: 'Mini Window mode',
+      miniReveal: 'Show on hover and hide when the pointer leaves',
+      miniOpacity: 'Opacity',
       customUrl: 'Link',
       networkKicker: 'Network',
       cacheKicker: 'Cache',
@@ -434,9 +450,14 @@
       tabVault: 'パスワード',
       tabSettings: '設定',
       clientTitle: '千年戦争アイギス',
-      back: 'Back',
-      reload: 'Reload',
-      next: 'Next',
+      back: '戻る',
+      reload: '再読み込み',
+      next: '進む',
+      clickerLabel: 'ストーリースキップ',
+      clickerBinding: '割り当てキー',
+      miniWindow: 'ミニウィンドウモード',
+      miniReveal: 'マウスを乗せると表示し、離すと非表示',
+      miniOpacity: '不透明度',
       custom: 'カスタム',
       customUrl: 'リンク',
       networkKicker: 'ネットワーク',
@@ -513,7 +534,7 @@
       calculating: '計算中',
       unavailable: '利用不可',
       unknownRegion: '地域不明',
-      dmmIpWarning: 'DMM は通常、日本の出口 IP が必要です。ノードを切り替えて Reload してください。',
+      dmmIpWarning: 'DMM は通常、日本の出口 IP が必要です。ノードを切り替えて再読み込みしてください。',
       networkRefreshed: 'ネットワーク情報を更新しました',
       networkFailed: '確認失敗',
       proxyTitle: 'カスタムプロキシ',
@@ -630,12 +651,17 @@
     document.querySelectorAll('[data-i18n-aria]').forEach(function (element) {
       element.setAttribute('aria-label', t(element.dataset.i18nAria));
     });
+    document.querySelectorAll('[data-i18n-title]').forEach(function (element) {
+      element.title = t(element.dataset.i18nTitle);
+    });
     byId('qq-label').textContent = t('qqServer');
     byId('btn-custom-url').textContent = t(customUrlEditing ? 'save' : 'custom');
     byId('runtime-message').textContent = byId('runtime-message').textContent || t('ready');
     syncMuteState(byId('btn-mute').classList.contains('muted'));
     applyAlwaysOnTopState(alwaysOnTopEnabled);
     updateScrollControl(byId('scroll-level').value || 5);
+    renderClickerLabels();
+    updateUpdateState(updateStatus);
     if (gameNewsState) renderGameNews(gameNewsState);
     if (telemetryState) renderTelemetryState(telemetryState);
   }
@@ -1088,12 +1114,10 @@
       document.documentElement.style.setProperty('--keyboard-icon', keyIcon ? 'url("' + keyIcon + '")' : 'none');
       document.documentElement.classList.toggle('has-keyboard-icon', !!keyIcon);
     }
-    button.title = '跳过剧情[' + keyLabel + ']';
-    button.setAttribute('aria-label', button.title);
     button.setAttribute('aria-keyshortcuts', keyLabel);
     byId('story-skip-key').textContent = keyLabel;
     byId('clicker-setting-key').textContent = keyLabel;
-    byId('clicker-setting-label').setAttribute('aria-label', button.title);
+    renderClickerLabels();
     byId('clicker-key').value = keyLabel;
     byId('clicker-enabled').checked = !!state.enabled;
     if (!clickerCpsEditing || applyCps) {
@@ -1103,6 +1127,14 @@
     }
     if (newlyAcknowledged || bindingChanged || state.resetHolds || !state.enabled || !state.available) releaseClickerInputs();
     renderClickerHold();
+  }
+
+  function renderClickerLabels() {
+    var button = byId('btn-story-skip');
+    var label = t('clickerLabel') + '[' + byId('story-skip-key').textContent + ']';
+    button.title = label;
+    button.setAttribute('aria-label', label);
+    byId('clicker-setting-label').setAttribute('aria-label', label);
   }
 
   function renderClickerHold() {
@@ -1325,6 +1357,7 @@
   }
 
   function updateUpdateState(state) {
+    updateStatus = state;
     byId('update-state').textContent = state && state.message ? state.message : t('ready');
   }
 

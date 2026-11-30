@@ -45,7 +45,7 @@ function fixture(t) {
     URL, Buffer, Readable, pipeline, crypto, fs, path, os, AbortController, AbortSignal, Date,
     ...helpers,
     UPDATE_MANIFEST_URL: manifestUrl, GITHUB_RELEASE_API_URL: releaseUrl, CHROME_UA: 'fixture',
-    updateState: {}, updateDownloadTask: null, updatePrompt: null, overlayState: null, overlayReady: null,
+    updateState: {}, updateMessage: null, updateDownloadTask: null, updatePrompt: null, overlayState: null, overlayReady: null,
     miniWindowMode: null, miniWindowTask: null, gameBackgroundActivity: null,
     gameViewFallbackHidden: false, gameViewAttached: true, sidebarTransitionActive: false,
     sidebarCollapsed: false, layoutPresentationTimer: null, quitAfterFlush: false,

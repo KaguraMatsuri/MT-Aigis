@@ -131,7 +131,6 @@ const GAME_AUXILIARY_FRAME_RULES = [
   'https://drc1bk94f7rq8.cloudfront.net/00/html/main_all.htm',
 ];
 const CACHE_STATS_TTL_MS = 15_000;
-const CLICKER_WARNING = '剧情跳过功能实现方式为在游戏中进行的随机散布自动点击, 可能会有一定的风险, 请谨慎考虑后使用. 此功能可在设置页彻底关闭.';
 const APP_TEXT = {
   zh: {
     aboutMenu: '关于 MT-Aigis',
@@ -144,6 +143,8 @@ const APP_TEXT = {
     ready: '准备就绪',
     clickerAllow: '允许',
     clickerDeny: '不允许',
+    clickerTitle: '跳过剧情[{key}]',
+    clickerWarning: '剧情跳过功能实现方式为在游戏中进行的随机散布自动点击, 可能会有一定的风险, 请谨慎考虑后使用. 此功能可在设置页彻底关闭.',
     updateChecking: '检查中',
     updateAvailable: '发现新版本 {version}',
     updateDownloadingPercent: '正在下载 {percent}%...',
@@ -170,6 +171,8 @@ const APP_TEXT = {
     ready: '準備就緒',
     clickerAllow: '允許',
     clickerDeny: '不允許',
+    clickerTitle: '跳過劇情[{key}]',
+    clickerWarning: '劇情跳過功能透過在遊戲中隨機分布的自動點擊實現, 可能有一定風險, 請審慎考慮後使用. 可在設定頁完全關閉此功能.',
     updateChecking: '檢查中',
     updateAvailable: '發現新版本 {version}',
     updateDownloadingPercent: '正在下載 {percent}%...',
@@ -196,6 +199,8 @@ const APP_TEXT = {
     ready: 'Ready',
     clickerAllow: 'Allow',
     clickerDeny: 'Don’t Allow',
+    clickerTitle: 'Skip Story[{key}]',
+    clickerWarning: 'Story skipping automatically clicks at random positions in the game. This may carry some risk, so consider it carefully before using it. You can turn this feature off completely in Settings.',
     updateChecking: 'Checking',
     updateAvailable: 'Version {version} is available',
     updateDownloadingPercent: 'Downloading {percent}%...',
@@ -222,6 +227,8 @@ const APP_TEXT = {
     ready: '準備完了',
     clickerAllow: '許可する',
     clickerDeny: '許可しない',
+    clickerTitle: 'ストーリースキップ[{key}]',
+    clickerWarning: 'ストーリースキップ機能は、ゲーム内のランダムな位置を自動でクリックします。利用にはリスクが伴う場合があるため、慎重に検討してから使用してください。設定から完全に無効化できます。',
     updateChecking: '確認中',
     updateAvailable: '新しいバージョン {version} があります',
     updateDownloadingPercent: 'ダウンロード中 {percent}%...',
@@ -330,6 +337,7 @@ let updateState = {
   version: '',
   error: '',
 };
+let updateMessage = null;
 let updateDownloadTask = null;
 let updatePrompt = null;
 let telemetryStartFallbackTimer = null;
@@ -567,23 +575,25 @@ function appText(key, values = {}, language = effectiveLanguage()) {
   );
 }
 
-function setUpdateState(status, message, extra = {}) {
+function setUpdateState(status, messageKey, extra = {}, values = {}) {
+  updateMessage = { key: messageKey, values };
+  const message = appText(messageKey, values);
   updateState = {
     ...updateState,
     status,
     message,
-    error: '',
+    error: status === 'error' ? message : '',
     ...extra,
   };
   sendToRenderer('update:state', updateState);
   debugLog('update-state', updateState);
 }
 
-function formatUpdateError(error, phase = 'checking') {
+function updateErrorMessageKey(error, phase = 'checking') {
   if (phase === 'checking' && error?.code === 'UPDATE_MANIFEST_NOT_FOUND') {
-    return appText('updateCurrent');
+    return 'updateCurrent';
   }
-  return appText('updateFailed');
+  return 'updateFailed';
 }
 
 function parseLatestManifest(source) {
@@ -754,12 +764,12 @@ async function showSeedUpdateNotification() {
     debugLog('github-release-check-error', error && error.message ? error.message : String(error));
   }
   const seed = getUpdateSeed(effectiveLanguage());
-  setUpdateState('seed', appText('updateAvailable', { version: seed.displayVersion }), {
+  setUpdateState('seed', 'updateAvailable', {
     version: seed.version,
     release: seed,
-  });
+  }, { version: seed.displayVersion });
   const action = await showUpdateNotification(seed);
-  setUpdateState('dev', appText(action === 'install' ? 'updateSeedDownload' : 'updateSeedShown'), {
+  setUpdateState('dev', action === 'install' ? 'updateSeedDownload' : 'updateSeedShown', {
     version: seed.version,
     release: seed,
   });
@@ -801,7 +811,7 @@ async function downloadUpdateDmg(manifest) {
           const percent = total > 0 ? Math.min(99, Math.round((received / total) * 100)) : 0;
           const now = Date.now();
           if (percent !== lastPercent && (lastPercent < 0 || now - lastProgressAt >= 100)) {
-            setUpdateState('downloading', appText('updateDownloadingPercent', { percent }), { version });
+            setUpdateState('downloading', 'updateDownloadingPercent', { version }, { percent });
             lastPercent = percent;
             lastProgressAt = now;
           }
@@ -822,7 +832,7 @@ async function downloadUpdateDmg(manifest) {
       throw new Error('update checksum mismatch');
     }
     fs.renameSync(tempPath, finalPath);
-    setUpdateState('downloading', appText('updateDownloadingPercent', { percent: 100 }), { version });
+    setUpdateState('downloading', 'updateDownloadingPercent', { version }, { percent: 100 });
     return finalPath;
   } catch (error) {
     controller.abort();
@@ -838,10 +848,10 @@ async function downloadUpdateDmg(manifest) {
 }
 
 function openInstallerAndQuit(installerPath) {
-  setUpdateState('opening', appText('updateOpening'));
+  setUpdateState('opening', 'updateOpening');
   return shell.openPath(installerPath).then((result) => {
     if (result) throw new Error(result);
-    setUpdateState('opened', appText('updateOpened'));
+    setUpdateState('opened', 'updateOpened');
     setTimeout(() => app.quit(), 600);
     return updateState;
   });
@@ -853,7 +863,7 @@ function setupAutoUpdater() {
 
 function checkForUpdates() {
   if (updateDownloadTask) return updateDownloadTask;
-  setUpdateState('checking', appText('updateChecking'), { version: '', release: null });
+  setUpdateState('checking', 'updateChecking', { version: '', release: null });
   if (!app.isPackaged) {
     updateDownloadTask = showSeedUpdateNotification()
       .finally(() => {
@@ -871,33 +881,32 @@ function checkForUpdates() {
   ])
     .then(async ([manifest, githubRelease]) => {
       if (compareVersions(manifest.version, appVersionValue()) <= 0) {
-        setUpdateState('current', appText('updateCurrent'), { version: '', release: null });
+        setUpdateState('current', 'updateCurrent', { version: '', release: null });
         return updateState;
       }
       const release = githubRelease && compareVersions(githubRelease.version, manifest.version) === 0
         ? { ...githubRelease, version: manifest.version }
         : normalizeGithubRelease({}, manifest.version);
-      setUpdateState('available', appText('updateAvailable', { version: release.displayVersion }), {
+      setUpdateState('available', 'updateAvailable', {
         version: manifest.version,
         release,
-      });
+      }, { version: release.displayVersion });
       const action = await showUpdateNotification(release);
       if (action === 'install') {
         return downloadUpdateDmg(manifest).then(openInstallerAndQuit);
       }
-      setUpdateState('deferred', appText('updateDeferred'), {
+      setUpdateState('deferred', 'updateDeferred', {
         version: manifest.version,
         release,
       });
       return updateState;
     })
     .catch((error) => {
-      const message = formatUpdateError(error, updateState.status);
-      const status = message === appText('updateCurrent') ? 'current' : 'error';
-      setUpdateState(status, message, {
+      const messageKey = updateErrorMessageKey(error, updateState.status);
+      const status = messageKey === 'updateCurrent' ? 'current' : 'error';
+      setUpdateState(status, messageKey, {
         version: '',
         release: null,
-        error: status === 'error' ? message : '',
       });
       return updateState;
     })
@@ -2051,6 +2060,7 @@ function setLanguage(value) {
   store.save(currentConfig);
   configureAboutPanel();
   Menu.setApplicationMenu(buildAppMenu());
+  if (updateMessage) setUpdateState(updateState.status, updateMessage.key, {}, updateMessage.values);
   return getPublicConfig().view;
 }
 
@@ -2469,10 +2479,12 @@ function confirmClickerUse() {
       controller.signal.addEventListener('abort', cancel, { once: true });
     });
     try {
+      const language = effectiveLanguage();
+      const key = currentConfig.clicker.keyCode.replace(/^(Key|Digit)/, '');
       const opened = await showOverlay({
-        kind: 'clicker-consent', language: effectiveLanguage(),
-        title: '跳过剧情[' + currentConfig.clicker.keyCode.replace(/^(Key|Digit)/, '') + ']', body: CLICKER_WARNING,
-        closeLabel: appText('clickerDeny'), visitLabel: appText('clickerAllow'),
+        kind: 'clicker-consent', language,
+        title: appText('clickerTitle', { key }, language), body: appText('clickerWarning', {}, language),
+        closeLabel: appText('clickerDeny', {}, language), visitLabel: appText('clickerAllow', {}, language),
       }, controller.signal);
       if (opened) {
         const action = await response;

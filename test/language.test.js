@@ -19,10 +19,15 @@ function section(source, start, end) {
 
 function mainHarness(options = {}) {
   const saved = [];
+  const notifications = [];
   const calls = { preferred: 0, locale: 0, menu: 0, about: 0 };
   const context = vm.createContext({
     AUTHOR_NAME: 'No.zomu (KaguraMatsuri)',
     currentConfig: { view: { language: options.language || 'auto' } },
+    updateState: { status: 'idle', message: '', version: '', error: '' },
+    updateMessage: null,
+    sendToRenderer(channel, state) { notifications.push({ channel, state }); },
+    debugLog() {},
     app: {
       getPreferredSystemLanguages() {
         calls.preferred += 1;
@@ -44,11 +49,11 @@ function mainHarness(options = {}) {
   });
   vm.runInContext([
     section(mainSource, 'const APP_TEXT =', 'app.commandLine.appendSwitch'),
-    section(mainSource, 'function appText(', 'function setUpdateState('),
+    section(mainSource, 'function appText(', 'function updateErrorMessageKey('),
     section(mainSource, 'function normalizeLanguage(', 'function applyOverlayBounds('),
     section(mainSource, 'function setLanguage(', 'function getScrollLevel('),
   ].join('\n'), context);
-  return { context, calls, saved };
+  return { context, calls, saved, notifications };
 }
 
 test('detects Chinese scripts and regions from the preferred system language', () => {
@@ -94,25 +99,53 @@ test('preserves manual choices, saves Traditional Chinese, and resolves Auto wit
   assert.equal(harness.context.normalizeLanguage('unsupported'), 'auto');
 });
 
-test('provides complete Traditional Chinese dictionaries and preserves update interpolation', () => {
+test('provides complete dictionaries in all supported languages and preserves interpolation', () => {
   const main = mainHarness({ language: 'zh-Hant' });
   const appTables = vm.runInContext('APP_TEXT', main.context);
-  assert.deepEqual(Object.keys(appTables['zh-Hant']).sort(), Object.keys(appTables.zh).sort());
+  for (const language of ['zh-Hant', 'en', 'ja']) {
+    assert.deepEqual(Object.keys(appTables[language]).sort(), Object.keys(appTables.zh).sort());
+  }
   assert.equal(main.context.appText('aboutMenu'), '關於 MT-Aigis');
   assert.equal(main.context.appText('updateAvailable', { version: '2.0.0' }), '發現新版本 2.0.0');
   assert.equal(main.context.appText('updateDownloadingPercent', { percent: 42 }), '正在下載 42%...');
 
   const sidebar = vm.createContext({});
   vm.runInContext(section(sidebarSource, '  var scrollLabels =', '  var pingFields ='), sidebar);
-  assert.deepEqual(Object.keys(sidebar.i18n['zh-Hant']).sort(), Object.keys(sidebar.i18n.zh).sort());
-  for (const [key, text] of Object.entries(sidebar.i18n['zh-Hant'])) {
-    assert.equal(typeof text, 'string', key);
-    assert.ok(text.length > 0, key);
+  for (const language of ['zh-Hant', 'en', 'ja']) {
+    assert.deepEqual(Object.keys(sidebar.i18n[language]).sort(), Object.keys(sidebar.i18n.zh).sort());
+    for (const [key, text] of Object.entries(sidebar.i18n[language])) {
+      assert.equal(typeof text, 'string', key);
+      assert.ok(text.length > 0, key);
+    }
+    assert.equal(sidebar.scrollLabels[language].length, 5);
   }
-  assert.equal(sidebar.scrollLabels['zh-Hant'].length, 5);
 });
 
-test('applies Traditional Chinese to sidebar text, accessibility labels, and scroll labels', () => {
+test('relocalizes download progress and errors without replacing their update state', () => {
+  const { context, notifications } = mainHarness({ language: 'en' });
+  const release = { version: '1.5.1' };
+  context.setUpdateState('downloading', 'updateDownloadingPercent', { version: '1.5.1', release }, { percent: 42 });
+  for (const [language, message] of [
+    ['en', 'Downloading 42%...'],
+    ['ja', 'ダウンロード中 42%...'],
+    ['zh-Hant', '正在下載 42%...'],
+    ['zh', '正在下载 42%...'],
+  ]) {
+    context.setLanguage(language);
+    const event = notifications.at(-1);
+    assert.equal(event.channel, 'update:state');
+    assert.equal(event.state.status, 'downloading');
+    assert.equal(event.state.message, message);
+    assert.equal(event.state.version, '1.5.1');
+    assert.equal(event.state.release, release);
+  }
+  context.setUpdateState('error', 'updateFailed', { version: '', release: null });
+  context.setLanguage('ja');
+  assert.equal(context.updateState.status, 'error');
+  assert.equal(context.updateState.error, '更新に失敗しました');
+});
+
+test('switches sidebar text and accessible labels in all four languages without clearing progress', () => {
   const nodes = new Map();
   function node(id) {
     if (!nodes.has(id)) nodes.set(id, {
@@ -125,14 +158,18 @@ test('applies Traditional Chinese to sidebar text, accessibility labels, and scr
   }
   const label = { dataset: { i18n: 'tabSettings' } };
   const aria = { dataset: { i18nAria: 'customUrl' }, setAttribute(name, value) { this[name] = value; } };
+  const tooltip = { dataset: { i18nTitle: 'miniWindow' } };
   const document = {
     documentElement: {},
-    querySelectorAll(selector) { return selector === '[data-i18n]' ? [label] : [aria]; },
+    querySelectorAll(selector) {
+      return { '[data-i18n]': [label], '[data-i18n-aria]': [aria], '[data-i18n-title]': [tooltip] }[selector];
+    },
   };
   const context = vm.createContext({
     document,
     byId: node,
     currentLanguage: 'zh',
+    updateStatus: null,
     customUrlEditing: false,
     alwaysOnTopEnabled: false,
     gameNewsState: null,
@@ -145,14 +182,27 @@ test('applies Traditional Chinese to sidebar text, accessibility labels, and scr
     section(sidebarSource, '  function t(', '  function errorText('),
     section(sidebarSource, '  function applyLanguage(', '  function showPage('),
     section(sidebarSource, '  function updateScrollControl(', '  function renderCache('),
+    section(sidebarSource, '  function renderClickerLabels(', '  function renderClickerHold('),
+    section(sidebarSource, '  function updateUpdateState(', '  function telemetryStatusKey('),
   ].join('\n'), context);
+  node('story-skip-key').textContent = 'S';
   context.applyLanguage('zh-Hant');
   assert.equal(document.documentElement.lang, 'zh-Hant');
   assert.equal(label.textContent, '設定');
   assert.equal(aria['aria-label'], '連結');
   assert.equal(node('scroll-level-label').textContent, '標準');
+  assert.equal(tooltip.title, '摸魚模式');
+  assert.equal(node('btn-story-skip').title, '跳過劇情[S]');
   context.applyLanguage('en');
   assert.equal(label.textContent, 'Settings');
+  assert.equal(node('btn-story-skip').title, 'Skip Story[S]');
+  context.updateUpdateState({ status: 'downloading', message: 'Downloading 42%...' });
+  context.applyLanguage('ja');
+  assert.equal(label.textContent, '設定');
+  assert.equal(node('btn-story-skip').title, 'ストーリースキップ[S]');
+  assert.equal(node('update-state').textContent, 'Downloading 42%...');
+  context.updateUpdateState({ status: 'downloading', message: 'ダウンロード中 42%...' });
+  assert.equal(node('update-state').textContent, 'ダウンロード中 42%...');
   context.applyLanguage('zh');
   assert.equal(document.documentElement.lang, 'zh-CN');
   assert.equal(label.textContent, '设置');

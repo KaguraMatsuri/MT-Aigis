@@ -16,6 +16,8 @@ const read = name => fs.readFileSync(path.join(root, name), 'utf8');
 const source = read('ui/sidebar.js');
 const start = source.indexOf('  function renderClicker(');
 const end = source.indexOf('  function updateTotpProgress(', start);
+const translations = source.slice(source.indexOf('  var scrollLabels ='), source.indexOf('  var pingFields ='));
+const translate = source.slice(source.indexOf('  function t('), source.indexOf('  function errorText('));
 assert.ok(start >= 0 && end > start);
 fs.writeFileSync(path.join(scratch, 'index.html'), read('ui/index.html')
   .replace('href="sidebar.css"', `href="${pathToFileURL(path.join(root, 'ui/sidebar.css')).href}"`)
@@ -71,10 +73,12 @@ app.whenReady().then(async () => {
   await window.webContents.debugger.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true });
   await window.webContents.executeJavaScript(`
     var api = window.mtAigis, clickerState = null, clickerPointerHeld = false, clickerUiKeyHeld = false,
-      clickerCpsEditing = false, clickerSettingsRevision = 0;
+      clickerCpsEditing = false, clickerSettingsRevision = 0, currentLanguage = 'zh';
     function byId(id) { return document.getElementById(id); }
     window.errors = []; function errorText(error) { return error.message; }
     function setRuntime(message) { errors.push(message); } function setSettingsMessage(message) { errors.push(message); }
+    ${translations}
+    ${translate}
     ${source.slice(start, end)}
     byId('page-game').classList.remove('active'); byId('page-settings').classList.add('active');
     installClickerControls(); renderClicker(${JSON.stringify(state)});

@@ -14,7 +14,7 @@
     </div>
     <div id="titlebar-double-click-zone" aria-hidden="true"></div>
     <div class="custom-url-control">
-      <button id="btn-mini-window" class="titlebar-icon-button" type="button" lang="zh-CN" aria-label="摸鱼模式" title="摸鱼模式" disabled>
+      <button id="btn-mini-window" class="titlebar-icon-button" type="button" aria-label="摸鱼模式" title="摸鱼模式" data-i18n-aria="miniWindow" data-i18n-title="miniWindow" disabled>
         <span class="titlebar-symbol" aria-hidden="true">🐟</span>
       </button>
       <button id="btn-always-on-top" class="titlebar-icon-button" type="button" aria-pressed="false" aria-label="窗口置顶" title="窗口置顶">
@@ -28,10 +28,10 @@
     <div id="mini-volume-slot"></div>
     <div class="mini-window-controls volume-control">
       <button id="mini-reveal" class="titlebar-icon-button" type="button"
-        aria-label="鼠标移动过来显示 移走隐藏" title="鼠标移动过来显示 移走隐藏" aria-pressed="true" disabled>
+        aria-label="鼠标移动过来显示 移走隐藏" title="鼠标移动过来显示 移走隐藏" data-i18n-aria="miniReveal" data-i18n-title="miniReveal" aria-pressed="true" disabled>
         <span class="titlebar-symbol" aria-hidden="true">◉</span>
       </button>
-      <input id="mini-opacity" type="range" min="20" max="100" value="100" aria-label="透明度" title="透明度">
+      <input id="mini-opacity" type="range" min="20" max="100" value="100" aria-label="透明度" title="透明度" data-i18n-aria="miniOpacity" data-i18n-title="miniOpacity">
       <output id="mini-opacity-value" for="mini-opacity">100%</output>
     </div>
   </header>
@@ -204,13 +204,13 @@
 
         <section class="card">
           <div class="settings-row">
-            <label id="clicker-setting-label" for="clicker-enabled" aria-label="跳过剧情[B]">跳过剧情<span class="clicker-shortcut"><span class="keyboard-icon" aria-hidden="true"></span><span id="clicker-setting-key">B</span></span></label>
+            <label id="clicker-setting-label" for="clicker-enabled" aria-label="跳过剧情[B]"><span data-i18n="clickerLabel">跳过剧情</span><span class="clicker-shortcut"><span class="keyboard-icon" aria-hidden="true"></span><span id="clicker-setting-key">B</span></span></label>
             <input id="clicker-enabled" type="checkbox" checked>
           </div>
           <div class="scroll-control clicker-cps-control">
             <div><label for="clicker-cps">CPS</label><output id="clicker-cps-value" for="clicker-cps">10</output></div>
             <input id="clicker-cps" type="range" min="1" max="10" step="1" value="10">
-            <label for="clicker-key">绑定的按键</label>
+            <label for="clicker-key" data-i18n="clickerBinding">绑定的按键</label>
             <span class="clicker-key-control"><span class="keyboard-icon" aria-hidden="true"></span><input id="clicker-key" type="text" value="B" readonly autocomplete="off" spellcheck="false"></span>
           </div>
         </section>
@@ -296,7 +296,7 @@
             </div>
             <button id="btn-check-update" class="link-button" data-i18n="checkNow">检查</button>
           </div>
-          <p id="update-state" class="runtime" data-i18n="ready">准备就绪</p>
+          <p id="update-state" class="runtime">准备就绪</p>
         </section>
 
         <section class="card about-card">
@@ -324,7 +324,7 @@
     <button id="btn-mute" class="mute-toggle" title="静音游戏" aria-label="静音游戏">
       <span id="mute-label" data-i18n="unmuted">静音游戏</span>
     </button>
-    <button id="btn-story-skip" class="mute-toggle" type="button" title="跳过剧情[B]" aria-label="跳过剧情[B]" aria-keyshortcuts="B" hidden disabled>跳过剧情<span class="clicker-shortcut"><span class="keyboard-icon" aria-hidden="true"></span><span id="story-skip-key">B</span></span></button>
+    <button id="btn-story-skip" class="mute-toggle" type="button" title="跳过剧情[B]" aria-label="跳过剧情[B]" aria-keyshortcuts="B" hidden disabled><span data-i18n="clickerLabel">跳过剧情</span><span class="clicker-shortcut"><span class="keyboard-icon" aria-hidden="true"></span><span id="story-skip-key">B</span></span></button>
     <div class="volume-control">
       <label for="game-volume" data-i18n="volume">音量</label>
       <input id="game-volume" type="range" min="0" max="100" step="1" value="100">
