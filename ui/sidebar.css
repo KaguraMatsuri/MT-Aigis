@@ -1212,35 +1212,34 @@ body.sidebar-collapsed .game-actions {
 .clicker-cps-control output { color: var(--muted); font-size: 10px; }
 
 #clicker-setting-label,
-#btn-story-skip,
-.clicker-shortcut {
+#btn-story-skip {
   display: inline-flex;
   align-items: center;
   gap: 6px;
 }
 
-.keyboard-icon { display: none; }
-.has-keyboard-icon .keyboard-icon {
-  display: inline-block;
+.clicker-keycap {
+  display: inline-grid;
+  place-items: center;
   flex: none;
-  width: 16px;
-  height: 16px;
-  background-color: currentColor;
-  mask: var(--keyboard-icon) center / contain no-repeat;
+  min-inline-size: 16px;
+  block-size: 16px;
+  padding-inline: 3px;
+  border: 1px solid currentColor;
+  border-radius: 3px;
+  font: 600 10px/1 "SF Mono", Menlo, monospace;
   pointer-events: none;
 }
 
 .clicker-key-control { position: relative; min-width: 0; }
-.clicker-key-control .keyboard-icon {
+.clicker-key-control .clicker-keycap {
   position: absolute;
   top: 50%;
   left: 10px;
   transform: translateY(-50%);
 }
-.has-keyboard-icon #story-skip-key,
-.has-keyboard-icon #clicker-setting-key { display: none; }
-.has-keyboard-icon #clicker-key { color: transparent; }
-.has-keyboard-icon #clicker-key::selection { color: transparent; background: transparent; }
+#clicker-key { color: transparent; }
+#clicker-key::selection { color: transparent; background: transparent; }
 
 #clicker-enabled {
   width: 20px;

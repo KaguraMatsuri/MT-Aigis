@@ -1,6 +1,5 @@
 const { contextBridge, ipcRenderer, nativeImage } = require('electron');
 
-const keyIcons = new Map();
 let miniWindowIcon;
 let revealIcon;
 
@@ -13,17 +12,7 @@ function namedIconData(name) {
   }
 }
 
-function getKeyIcon(keyCode) {
-  if (process.platform !== 'darwin' || typeof keyCode !== 'string' || !/^(?:Key[A-Z]|Digit[0-9])$/.test(keyCode)) return '';
-  if (keyIcons.has(keyCode)) return keyIcons.get(keyCode);
-  const name = keyCode.replace(/^(Key|Digit)/, '').toLowerCase() + '.square';
-  const icon = namedIconData(name);
-  keyIcons.set(keyCode, icon);
-  return icon;
-}
-
 contextBridge.exposeInMainWorld('mtAigis', {
-  getKeyIcon,
   getMiniWindowIcon() {
     if (process.platform !== 'darwin') return '';
     return miniWindowIcon ??= namedIconData('fish');

@@ -1,4 +1,5 @@
 const assert = require('node:assert/strict');
+const { isIP } = require('node:net');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -266,15 +267,18 @@ test('keeps the no-update result when the manifest version matches the installed
   assert.equal(h.calls.download, 0);
 });
 
-test('applies separate timeouts to IP and region queries and returns the available IP on region failure', async () => {
-  const signals = [];
+test('falls back to an IP-only lookup in the same session when geolocation fails', async () => {
+  const signals = [], urls = [];
   const context = vm.createContext({
     CHROME_UA: 'fixture',
+    NETWORK_REQUEST_TIMEOUT_MS: 5000,
+    isIP,
     networkStatusTask: null,
-    AbortSignal: { timeout(delay) { assert.equal(delay, 8000); const signal = new AbortController().signal; signals.push(signal); return signal; } },
+    AbortSignal: { timeout(delay) { assert.equal(delay, 5000); const signal = new AbortController().signal; signals.push(signal); return signal; } },
     async fetchThroughGameSession(url, options) {
       assert.ok(options.signal);
-      if (url.includes('ipify')) return { async json() { return { ip: '192.0.2.1' }; } };
+      urls.push(url);
+      if (url.includes('ipify')) return { ok: true, async json() { return { ip: '192.0.2.1' }; } };
       throw new Error('fixture region timeout');
     },
   });
@@ -282,6 +286,8 @@ test('applies separate timeouts to IP and region queries and returns the availab
   const status = await context.getNetworkStatus();
   assert.equal(status.ip, '192.0.2.1');
   assert.equal(status.countryCode, '');
+  assert.equal(status.error, '');
+  assert.deepEqual(urls, ['https://ipwho.is/', 'https://api.ipify.org?format=json']);
   assert.equal(signals.length, 2);
   assert.notEqual(signals[0], signals[1]);
 });

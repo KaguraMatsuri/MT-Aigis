@@ -1,6 +1,6 @@
 // Run with: electron test/electron-clicker-capture.cjs
 // Keyboard events target isolated hidden renderers, never the user's desktop.
-const { app, BrowserWindow, WebContentsView, ipcMain, nativeImage, nativeTheme } = require('electron');
+const { app, BrowserWindow, WebContentsView, ipcMain, nativeTheme } = require('electron');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -99,18 +99,16 @@ app.whenReady().then(async () => {
     await key('rawKeyDown', code);
     await until(() => window.webContents.executeJavaScript(`clickerState.keyCode === '${code}'`));
     const symbol = await window.webContents.executeJavaScript(`({
-      image: api.getKeyIcon('${code}'), value: byId('clicker-key').value,
-      iconDisplay: getComputedStyle(document.querySelector('.keyboard-icon')).display,
+      value: byId('clicker-key').value,
+      keycaps: [...document.querySelectorAll('kbd.clicker-keycap')].map(node => node.textContent),
       textDisplay: getComputedStyle(byId('story-skip-key')).display,
       accessibleName: byId('btn-story-skip').getAttribute('aria-label')
     })`);
     const label = code.replace(/^(Key|Digit)/, '');
-    const expected = code === 'F12' ? '' : nativeImage.createFromNamedImage(label.toLowerCase() + '.square').toDataURL();
-    assert.equal(symbol.image, expected);
     assert.equal(symbol.value, label);
+    assert.deepEqual(symbol.keycaps, [label, label, label]);
     assert.equal(symbol.accessibleName, '跳过剧情[' + label + ']');
-    assert.equal(symbol.iconDisplay === 'none', !expected);
-    assert.equal(symbol.textDisplay === 'none', !!expected);
+    assert.notEqual(symbol.textDisplay, 'none');
     assert.equal(await window.webContents.executeJavaScript('document.activeElement.id'), 'clicker-key');
     await key('rawKeyDown', code, true);
     await key('rawKeyDown', code); // A late duplicate must also remain part of capture.

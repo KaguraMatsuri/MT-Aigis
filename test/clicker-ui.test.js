@@ -12,7 +12,7 @@ const sidebar = fs.readFileSync(path.join(root, 'ui/sidebar.js'), 'utf8');
 const clicker = fs.readFileSync(path.join(root, 'resources/game-clicker.js'), 'utf8');
 const driverFixture = fs.readFileSync(path.join(root, 'test/game-clicker.test.js'), 'utf8');
 
-test('caches native key symbols by binding and keeps text available for unsupported keys', () => {
+test('caches window symbols and forwards keyboard bindings through the preload', () => {
   const source = fs.readFileSync(path.join(root, 'preload.js'), 'utf8');
   for (const mode of ['available', 'empty', 'error', 'other-platform']) {
     let api, reads = 0;
@@ -24,18 +24,18 @@ test('caches native key symbols by binding and keeps text available for unsuppor
         ipcRenderer: { invoke(...args) { requests.push(args); } },
         nativeImage: { createFromNamedImage(name) {
           reads++;
-          assert.ok(['b.square', '2.square'].includes(name));
+          assert.ok(['fish', 'eye'].includes(name));
           if (mode === 'error') throw new Error('fixture unavailable symbol');
           return { isEmpty() { return mode === 'empty'; }, toDataURL() { return 'data:image/png;base64,fixture'; } };
         } },
       }; },
     });
     const expected = mode === 'available' ? 'data:image/png;base64,fixture' : '';
-    assert.equal(api.getKeyIcon('KeyB'), expected);
-    assert.equal(api.getKeyIcon('KeyB'), expected);
+    assert.equal(api.getMiniWindowIcon(), expected);
+    assert.equal(api.getMiniWindowIcon(), expected);
     assert.equal(reads, mode === 'other-platform' ? 0 : 1);
-    assert.equal(api.getKeyIcon('Digit2'), expected);
-    for (const code of ['F12', 'KeyAA', 'Keyb', 'keyboard', undefined]) assert.equal(api.getKeyIcon(code), '');
+    assert.equal(api.getRevealIcon(), expected);
+    assert.equal(api.getRevealIcon(), expected);
     api.invoke('clicker:settings', { keyCode: 'F12' });
     assert.equal(requests[0][0], 'clicker:settings');
     assert.equal(requests[0][1].keyCode, 'F12');
@@ -181,7 +181,7 @@ function ui(n) {
     } },
     errorText(error) { return error.message; }, setRuntime(message) { errors.push(message); },
     setSettingsMessage(message) { errors.push(message); },
-    api: { getKeyIcon(code) { return /^(?:Key[A-Z]|Digit[0-9])$/.test(code) ? 'data:image/png;base64,fixture' : ''; }, invoke(channel, value) {
+    api: { invoke(channel, value) {
       requests.push({ channel, value });
       if (channel === 'config:get') return Promise.resolve({ clicker: n.context.getPublicClickerState() });
       return n.invoke(channel, value);
@@ -524,12 +524,12 @@ test('captures one key, saves immediately, updates displayed bindings, and exits
     const label = keyCode.replace(/^(Key|Digit)/, '');
     assert.equal(u.node('story-skip-key').textContent, label);
     assert.equal(u.node('clicker-setting-key').textContent, label);
+    assert.equal(u.node('clicker-input-key').textContent, label);
     assert.equal(u.node('btn-story-skip').title, '跳过剧情[' + label + ']');
     assert.equal(u.node('btn-story-skip').attributes['aria-label'], '跳过剧情[' + label + ']');
     assert.equal(u.node('clicker-setting-label').attributes['aria-label'], '跳过剧情[' + label + ']');
     assert.equal(u.node('btn-story-skip').attributes['aria-keyshortcuts'], label);
     assert.equal(u.node('clicker-key').value, label);
-    assert.equal(u.node('root').classList.contains('has-keyboard-icon'), keyCode !== 'F12');
     assert.ok(!n.calls.some(code => code.includes('Held(true)')));
     u.emit('clicker-key', 'keydown', { code: 'KeyZ' });
     assert.equal(u.requests.length, 1);
@@ -848,9 +848,9 @@ test('stops child-frame navigation using Electron navigation details and discard
 test('uses the approved button and settings labels, native slider bounds, and retains the mute control', () => {
   const html = fs.readFileSync(path.join(root, 'ui/index.html'), 'utf8');
   assert.match(html, /id="btn-story-skip"[^>]*aria-label="跳过剧情\[B\]"[^>]*aria-keyshortcuts="B"[^>]*><span data-i18n="clickerLabel">跳过剧情<\/span>/);
-  assert.match(html, /id="story-skip-key">B<\/span>/);
-  assert.match(html, /id="clicker-setting-key">B<\/span>/);
-  assert.equal((html.match(/class="keyboard-icon" aria-hidden="true"/g) || []).length, 3);
+  for (const id of ['story-skip-key', 'clicker-setting-key', 'clicker-input-key']) {
+    assert.ok(html.includes('<kbd id="' + id + '" class="clicker-keycap" aria-hidden="true">B</kbd>'));
+  }
   assert.match(html, /id="clicker-cps"[^>]*min="1"[^>]*max="10"[^>]*step="1"[^>]*value="10"/);
   assert.match(html, /id="btn-mute"/);
   assert.match(html, /for="clicker-enabled" aria-label="跳过剧情\[B\]"><span data-i18n="clickerLabel">跳过剧情<\/span>/);

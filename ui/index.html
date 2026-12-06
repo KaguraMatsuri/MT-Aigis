@@ -204,14 +204,14 @@
 
         <section class="card">
           <div class="settings-row">
-            <label id="clicker-setting-label" for="clicker-enabled" aria-label="跳过剧情[B]"><span data-i18n="clickerLabel">跳过剧情</span><span class="clicker-shortcut"><span class="keyboard-icon" aria-hidden="true"></span><span id="clicker-setting-key">B</span></span></label>
+            <label id="clicker-setting-label" for="clicker-enabled" aria-label="跳过剧情[B]"><span data-i18n="clickerLabel">跳过剧情</span><kbd id="clicker-setting-key" class="clicker-keycap" aria-hidden="true">B</kbd></label>
             <input id="clicker-enabled" type="checkbox" checked>
           </div>
           <div class="scroll-control clicker-cps-control">
             <div><label for="clicker-cps">CPS</label><output id="clicker-cps-value" for="clicker-cps">10</output></div>
             <input id="clicker-cps" type="range" min="1" max="10" step="1" value="10">
             <label for="clicker-key" data-i18n="clickerBinding">绑定的按键</label>
-            <span class="clicker-key-control"><span class="keyboard-icon" aria-hidden="true"></span><input id="clicker-key" type="text" value="B" readonly autocomplete="off" spellcheck="false"></span>
+            <span class="clicker-key-control"><kbd id="clicker-input-key" class="clicker-keycap" aria-hidden="true">B</kbd><input id="clicker-key" type="text" value="B" readonly autocomplete="off" spellcheck="false"></span>
           </div>
         </section>
 
@@ -324,7 +324,7 @@
     <button id="btn-mute" class="mute-toggle" title="静音游戏" aria-label="静音游戏">
       <span id="mute-label" data-i18n="unmuted">静音游戏</span>
     </button>
-    <button id="btn-story-skip" class="mute-toggle" type="button" title="跳过剧情[B]" aria-label="跳过剧情[B]" aria-keyshortcuts="B" hidden disabled><span data-i18n="clickerLabel">跳过剧情</span><span class="clicker-shortcut"><span class="keyboard-icon" aria-hidden="true"></span><span id="story-skip-key">B</span></span></button>
+    <button id="btn-story-skip" class="mute-toggle" type="button" title="跳过剧情[B]" aria-label="跳过剧情[B]" aria-keyshortcuts="B" hidden disabled><span data-i18n="clickerLabel">跳过剧情</span><kbd id="story-skip-key" class="clicker-keycap" aria-hidden="true">B</kbd></button>
     <div class="volume-control">
       <label for="game-volume" data-i18n="volume">音量</label>
       <input id="game-volume" type="range" min="0" max="100" step="1" value="100">

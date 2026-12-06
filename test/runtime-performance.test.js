@@ -3,6 +3,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { EventEmitter } = require('node:events');
+const { isIP } = require('node:net');
 const test = require('node:test');
 const vm = require('node:vm');
 
@@ -81,12 +82,17 @@ test('retries cookie persistence after a failed write and discards a closed-view
   assert.equal(h.saves, 1);
 });
 
-function networkHarness(fetch) {
+function networkHarness(fetch, now = () => performance.now()) {
   const timers = new Set();
+  const { targets, timeout } = vm.runInNewContext(
+    section(main, 'const NETWORK_REQUEST_TIMEOUT_MS =', 'const ALLOWED_HOST_PARTS =') +
+    '({targets: NETWORK_TARGETS, timeout: NETWORK_REQUEST_TIMEOUT_MS})'
+  );
   const context = vm.createContext({
-    NETWORK_TARGETS: { a: { label: 'a', url: 'https://fixture.invalid/a' }, b: { label: 'b', url: 'https://fixture.invalid/b' } },
+    NETWORK_TARGETS: { ...targets, a: { label: 'a', url: 'https://fixture.invalid/a' }, b: { label: 'b', url: 'https://fixture.invalid/b' } },
+    NETWORK_REQUEST_TIMEOUT_MS: timeout,
     networkProbeTasks: new Map(), networkStatusTask: null, CHROME_UA: 'fixture',
-    fetchThroughGameSession: fetch, AbortController, AbortSignal, Date,
+    fetchThroughGameSession: fetch, AbortController, AbortSignal, performance: { now }, isIP,
     setTimeout(callback) { timers.add(callback); return callback; }, clearTimeout(timer) { timers.delete(timer); },
   });
   vm.runInContext(section(main, 'function pingTarget(', 'function getPublicClickerState('), context);
@@ -126,12 +132,62 @@ test('shares the IP and region lookup triggered by repeated connection-test clic
   const gate = deferred(); let calls = 0;
   const h = networkHarness(async url => {
     calls++; await gate.promise;
-    return { json: async () => url.includes('ipify') ? { ip: '192.0.2.1' } : { success: true, country_code: 'JP' } };
+    assert.equal(url, 'https://ipwho.is/');
+    return { ok: true, json: async () => ({ success: true, ip: '192.0.2.1', country_code: 'JP', connection: { org: 'Fixture Network' } }) };
   });
   const pending = Array.from({ length: 10 }, () => h.context.getNetworkStatus());
   assert.equal(calls, 1);
-  gate.resolve(); await Promise.all(pending);
-  assert.equal(calls, 2); assert.equal(h.context.networkStatusTask, null);
+  gate.resolve();
+  const results = await Promise.all(pending);
+  assert.ok(results.every(result => result.ip === '192.0.2.1' && result.countryCode === 'JP' && result.provider === 'Fixture Network'));
+  assert.equal(calls, 1); assert.equal(h.context.networkStatusTask, null);
+});
+
+test('prioritizes the DMM game host and measures the responding attempt', async () => {
+  const addresses = [], signals = [];
+  let time = 0;
+  const h = networkHarness(async (url, { signal }) => {
+    addresses.push(url); signals.push(signal);
+    if (addresses.length === 1) { time += 2000; throw new Error('first attempt failed'); }
+    assert.equal(h.timers.size, 1);
+    time += 125;
+    return { status: 206 };
+  }, () => time);
+  const result = await h.context.pingTarget('dmm');
+  assert.deepEqual(addresses, ['https://play.games.dmm.com/favicon.ico', 'https://www.dmm.com/favicon.ico']);
+  assert.equal(signals[0], signals[1]);
+  assert.equal(result.ms, 125);
+  assert.equal(result.ok, true);
+});
+
+test('keeps HTTP errors visible and stops all fallback attempts at the target timeout', async () => {
+  for (const status of [403, 503]) {
+    const addresses = [];
+    const h = networkHarness(async url => { addresses.push(url); return { status }; });
+    const result = await h.context.pingTarget('dmm');
+    assert.equal(result.ok, false);
+    assert.equal(result.status, status);
+    assert.equal(addresses.length, 1);
+  }
+  let elapsed = 0, calls = 0;
+  const h = networkHarness(async (_url, { signal }) => {
+    calls++;
+    return new Promise((_resolve, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }));
+  }, () => elapsed);
+  h.context.setTimeout = (abort, delay) => {
+    assert.equal(delay, 5000);
+    h.timers.add(abort);
+    return abort;
+  };
+  const pending = h.context.pingTarget('dmm');
+  elapsed = 5000;
+  [...h.timers][0]();
+  const result = await pending;
+  assert.equal(result.ok, false);
+  assert.equal(result.timedOut, true);
+  assert.equal(result.ms, 5000);
+  assert.equal(calls, 1);
+  assert.equal(h.timers.size, 0);
 });
 
 function uiHarness() {
@@ -141,7 +197,7 @@ function uiHarness() {
       const classes = new Set(id === 'page-game' ? ['active'] : []);
       let text = '';
       nodes.set(id, {
-        id, writes: 0, disabled: false,
+        id, writes: 0, disabled: false, dataset: {},
         get textContent() { return text; }, set textContent(value) { text = value; this.writes++; },
         classList: { contains: k => classes.has(k), remove: k => classes.delete(k),
           toggle(k, value) { if (value) classes.add(k); else classes.delete(k); } },
@@ -239,6 +295,24 @@ test('shows a localized network failure and recovers the displayed IP on retry',
   assert.equal(h.node('network-ip').textContent, '2001:db8::42');
   assert.equal(h.node('network-region').textContent, 'unknownRegion');
   assert.deepEqual(feedback.at(-1), ['networkRefreshed', false]);
+});
+
+test('distinguishes HTTP failures, localized timeouts and successful retests', async () => {
+  const h = uiHarness();
+  const field = h.node('ping-a');
+  for (const [response, label, style] of [
+    [{ ok: false, status: 403, ms: 126 }, 'HTTP 403', 'failed'],
+    [{ ok: false, status: 503, ms: 143 }, 'HTTP 503', 'failed'],
+    [{ ok: false, timedOut: true, status: 0 }, 'pingTimeout', 'failed'],
+    [{ ok: false, status: 0 }, 'pingFailed', 'failed'],
+    [{ ok: true, status: 206, ms: 85 }, '85 ms', 'ok'],
+  ]) {
+    h.context.api.invoke = async () => response;
+    await h.context.runPing('a');
+    assert.equal(field.textContent, label);
+    assert.equal(field.className, 'ping-value ' + style);
+    assert.equal(field.dataset.i18n, label.startsWith('ping') ? label : undefined);
+  }
 });
 
 function logHarness(options = {}) {

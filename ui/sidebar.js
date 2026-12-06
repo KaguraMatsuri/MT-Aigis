@@ -136,6 +136,7 @@
       proxyPort: '端口',
       proxyReloadHint: '切换线路会重新加载一次游戏页面，可能打断当前操作。',
       pingFailed: '失败',
+      pingTimeout: '连接超时',
       readFailed: '读取失败',
       vaultMissing: '密码库未创建',
       vaultSaved: '密码库已保存',
@@ -272,6 +273,7 @@
       proxyPort: '連接埠',
       proxyReloadHint: '切換連線會重新載入一次遊戲頁面，可能中斷目前的操作。',
       pingFailed: '失敗',
+      pingTimeout: '連線逾時',
       readFailed: '讀取失敗',
       vaultMissing: '密碼庫未建立',
       vaultSaved: '密碼庫已儲存',
@@ -408,6 +410,7 @@
       proxyPort: 'Port',
       proxyReloadHint: 'Switching connections reloads the game page and may interrupt what you are doing.',
       pingFailed: 'Failed',
+      pingTimeout: 'Connection timed out',
       readFailed: 'Read failed',
       vaultMissing: 'Vault not created',
       vaultSaved: 'Vault saved',
@@ -544,6 +547,7 @@
       proxyPort: 'ポート',
       proxyReloadHint: '接続を切り替えるとゲームページが再読み込みされ、操作が中断されることがあります。',
       pingFailed: '失敗',
+      pingTimeout: '接続タイムアウト',
       readFailed: '読み取り失敗',
       vaultMissing: 'パスワード未作成',
       vaultSaved: 'パスワード保存済み',
@@ -1061,16 +1065,25 @@
   function runPing(target) {
     if (pingTasks[target]) return pingTasks[target];
     var field = pingFields[target];
+    delete field.dataset.i18n;
     field.textContent = '...';
+    field.title = '';
     field.className = 'ping-value testing';
-    pingTasks[target] = api.invoke('network:ping', target).then(function (result) {
-      field.textContent = result.ok ? result.ms + ' ms' : t('pingFailed');
-      field.title = result.error || '';
-      field.className = 'ping-value ' + (result.ok ? 'ok' : 'failed');
-    }).catch(function (error) {
-      field.textContent = t('pingFailed');
-      field.title = errorText(error);
+    function showFailure(key, details) {
+      field.dataset.i18n = key;
+      field.textContent = t(key);
+      field.title = details;
       field.className = 'ping-value failed';
+    }
+    pingTasks[target] = api.invoke('network:ping', target).then(function (result) {
+      if (result.ok || result.status >= 400) {
+        field.textContent = result.ok ? result.ms + ' ms' : 'HTTP ' + result.status;
+        field.className = 'ping-value ' + (result.ok ? 'ok' : 'failed');
+      } else {
+        showFailure(result.timedOut ? 'pingTimeout' : 'pingFailed', result.error || '');
+      }
+    }).catch(function (error) {
+      showFailure('pingFailed', errorText(error));
     }).finally(function () { delete pingTasks[target]; });
     return pingTasks[target];
   }
@@ -1111,20 +1124,15 @@
     if (!state) return;
     var newlyAcknowledged = clickerState && !clickerState.acknowledged && state.acknowledged;
     var bindingChanged = clickerState && clickerState.keyCode !== state.keyCode;
-    var updateKeyIcon = !clickerState || bindingChanged;
     clickerState = state;
     var button = byId('btn-story-skip');
     button.hidden = !state.enabled;
     button.disabled = !state.available;
     var keyLabel = (state.keyCode || 'KeyB').replace(/^(Key|Digit)/, '');
-    if (updateKeyIcon) {
-      var keyIcon = api.getKeyIcon(state.keyCode || 'KeyB');
-      document.documentElement.style.setProperty('--keyboard-icon', keyIcon ? 'url("' + keyIcon + '")' : 'none');
-      document.documentElement.classList.toggle('has-keyboard-icon', !!keyIcon);
-    }
     button.setAttribute('aria-keyshortcuts', keyLabel);
     byId('story-skip-key').textContent = keyLabel;
     byId('clicker-setting-key').textContent = keyLabel;
+    byId('clicker-input-key').textContent = keyLabel;
     renderClickerLabels();
     byId('clicker-key').value = keyLabel;
     byId('clicker-enabled').checked = !!state.enabled;

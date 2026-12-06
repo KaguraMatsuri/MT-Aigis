@@ -14,6 +14,7 @@ const crypto = require('crypto');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const { isIP } = require('node:net');
 const { Readable } = require('node:stream');
 const { pipeline } = require('node:stream/promises');
 const { pathToFileURL } = require('node:url');
@@ -92,14 +93,15 @@ const THEME_COLORS = {
   ringDark: 'rgba(255,255,255,0.16)',
   ringLight: 'rgba(60,60,67,0.20)',
 };
+const NETWORK_REQUEST_TIMEOUT_MS = 5_000;
 const NETWORK_TARGETS = {
   proton: { label: 'proton.me', url: 'https://proton.me/' },
   google: { label: 'google.com', url: 'https://www.google.com/' },
   dmm: {
     label: 'dmm.com',
     probes: [
-      'https://www.dmm.com/favicon.ico',
       'https://play.games.dmm.com/favicon.ico',
+      'https://www.dmm.com/favicon.ico',
       'https://accounts.dmm.com/favicon.ico',
     ],
   },
@@ -2221,41 +2223,47 @@ function pingTarget(targetKey) {
 async function probeTarget(targetKey) {
   const target = NETWORK_TARGETS[targetKey];
   if (!target) return { ok: false, error: 'Unknown target.' };
-  const started = Date.now();
+  const started = performance.now();
   const probes = target.probes || [target.url];
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), NETWORK_REQUEST_TIMEOUT_MS);
   let lastError = '';
-  for (const probe of probes) {
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 8000);
-    try {
-      const response = await fetchThroughGameSession(probe, {
-        method: 'GET',
-        signal: controller.signal,
-        headers: { Range: 'bytes=0-0' },
-      });
-      const elapsed = Date.now() - started;
-      if (response.body) await response.body.cancel().catch(() => {});
-      return {
-        ok: response.status > 0 && response.status < 600,
-        label: target.label,
-        ms: elapsed,
-        status: response.status,
-        error: '',
-      };
-    } catch (error) {
-      lastError = error && error.message ? error.message : String(error);
-    } finally {
-      controller.abort();
-      clearTimeout(timeout);
+  try {
+    for (const probe of probes) {
+      if (controller.signal.aborted) break;
+      const attemptStarted = performance.now();
+      try {
+        const response = await fetchThroughGameSession(probe, {
+          method: 'GET',
+          signal: controller.signal,
+          headers: { Range: 'bytes=0-0' },
+        });
+        const elapsed = Math.round(performance.now() - attemptStarted);
+        if (response.body) response.body.cancel().catch(() => {});
+        if (controller.signal.aborted) break;
+        return {
+          ok: response.status >= 200 && response.status < 400,
+          label: target.label,
+          ms: elapsed,
+          status: response.status,
+          error: '',
+        };
+      } catch (error) {
+        lastError = error && error.message ? error.message : String(error);
+      }
     }
+    return {
+      ok: false,
+      label: target.label,
+      ms: Math.round(performance.now() - started),
+      status: 0,
+      timedOut: controller.signal.aborted,
+      error: lastError || 'No response.',
+    };
+  } finally {
+    clearTimeout(timeout);
+    controller.abort();
   }
-  return {
-    ok: false,
-    label: target.label,
-    ms: Date.now() - started,
-    status: 0,
-    error: lastError || 'No response.',
-  };
 }
 
 function getNetworkStatus() {
@@ -2275,27 +2283,39 @@ async function readNetworkStatus() {
     error: '',
   };
   try {
-    const res = await fetchThroughGameSession('https://api.ipify.org?format=json', {
-      signal: AbortSignal.timeout(8000),
+    const res = await fetchThroughGameSession('https://ipwho.is/', {
+      signal: AbortSignal.timeout(NETWORK_REQUEST_TIMEOUT_MS),
     });
+    if (res.ok) {
+      const geo = await res.json();
+      if (geo?.success === true && typeof geo.ip === 'string' && isIP(geo.ip)) {
+        return {
+          ...snapshot,
+          ip: geo.ip,
+          country: geo.country || '',
+          countryCode: geo.country_code || '',
+          city: geo.city || '',
+          provider: geo.connection?.org || geo.connection?.isp || '',
+        };
+      }
+    } else if (res.body) {
+      res.body.cancel().catch(() => {});
+    }
+  } catch {}
+
+  try {
+    const res = await fetchThroughGameSession('https://api.ipify.org?format=json', {
+      signal: AbortSignal.timeout(NETWORK_REQUEST_TIMEOUT_MS),
+    });
+    if (!res.ok) {
+      if (res.body) res.body.cancel().catch(() => {});
+      throw new Error('HTTP ' + res.status);
+    }
     const data = await res.json();
-    snapshot.ip = data.ip || '';
+    if (typeof data?.ip !== 'string' || !isIP(data.ip)) throw new Error('Invalid IP address response.');
+    snapshot.ip = data.ip;
   } catch (error) {
     snapshot.error = error && error.message ? error.message : String(error);
-  }
-  if (snapshot.ip) {
-    try {
-      const geoRes = await fetchThroughGameSession(`https://ipwho.is/${encodeURIComponent(snapshot.ip)}`, {
-        signal: AbortSignal.timeout(8000),
-      });
-      const geo = await geoRes.json();
-      if (geo && geo.success) {
-        snapshot.country = geo.country || '';
-        snapshot.countryCode = geo.country_code || '';
-        snapshot.city = geo.city || '';
-        snapshot.provider = geo.connection && (geo.connection.org || geo.connection.isp) || '';
-      }
-    } catch {}
   }
   return snapshot;
 }
