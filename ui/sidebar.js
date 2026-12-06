@@ -9,6 +9,7 @@
   var currentGameNewsUrl = '';
   var sidebarTransitionTask = null;
   var pingTasks = {};
+  var networkStatus = null;
   var networkStatusTask = null;
   var volumeEditing = false;
   var volumeTimer = null;
@@ -139,7 +140,7 @@
       vaultMissing: '密码库未创建',
       vaultSaved: '密码库已保存',
       vaultCreate: '点击编辑按钮开始编辑。',
-      vaultCopy: '点击隐藏内容即可复制。',
+      vaultCopy: '点击即可复制',
       editing: '正在编辑',
       emailLogin: '邮箱 / Login ID',
       twofaSecret: '2FA / TOTP Secret',
@@ -275,7 +276,7 @@
       vaultMissing: '密碼庫未建立',
       vaultSaved: '密碼庫已儲存',
       vaultCreate: '點擊編輯按鈕開始編輯。',
-      vaultCopy: '點擊隱藏內容即可複製。',
+      vaultCopy: '點擊即可複製',
       editing: '正在編輯',
       emailLogin: '電子郵件 / Login ID',
       twofaSecret: '2FA / TOTP Secret',
@@ -411,7 +412,7 @@
       vaultMissing: 'Vault not created',
       vaultSaved: 'Vault saved',
       vaultCreate: 'Click Edit to start editing.',
-      vaultCopy: 'Click a hidden value to copy.',
+      vaultCopy: 'Click to copy',
       editing: 'Editing',
       emailLogin: 'Email / Login ID',
       twofaSecret: '2FA / TOTP Secret',
@@ -547,7 +548,7 @@
       vaultMissing: 'パスワード未作成',
       vaultSaved: 'パスワード保存済み',
       vaultCreate: '編集ボタンを押すと編集できます。',
-      vaultCopy: '非表示の項目をクリックしてコピーします。',
+      vaultCopy: 'クリックでコピー',
       editing: '編集中',
       emailLogin: 'メール / Login ID',
       twofaSecret: '2FA / TOTP Secret',
@@ -662,6 +663,8 @@
     updateScrollControl(byId('scroll-level').value || 5);
     renderClickerLabels();
     updateUpdateState(updateStatus);
+    if (vaultState) renderVault(vaultState);
+    if (networkStatus) renderNetworkStatus(networkStatus);
     if (gameNewsState) renderGameNews(gameNewsState);
     if (telemetryState) renderTelemetryState(telemetryState);
   }
@@ -820,21 +823,26 @@
     });
   }
 
+  function renderNetworkStatus(network) {
+    networkStatus = network;
+    byId('network-ip').textContent = network.ip || t(network.error ? 'networkFailed' : 'unavailable');
+    byId('network-region').textContent =
+      [network.countryCode, network.city, network.provider].filter(Boolean).join(' · ') || t('unknownRegion');
+    var warn = !!network.countryCode && network.countryCode !== 'JP';
+    var warning = byId('network-warning');
+    warning.classList.toggle('hidden', !warn);
+    warning.textContent = warn ? t('dmmIpWarning') : '';
+  }
+
   function refreshNetworkStatus(showMessage) {
     if (networkStatusTask) return networkStatusTask;
     networkStatusTask = api.invoke('network:status').then(function (network) {
-      byId('network-ip').textContent = network.ip || network.error || t('unavailable');
-      byId('network-region').textContent =
-        [network.countryCode, network.city, network.provider].filter(Boolean).join(' · ') || t('unknownRegion');
-      var warning = byId('network-warning');
-      warning.classList.toggle('hidden', network.countryCode === 'JP' || !network.countryCode);
-      warning.textContent = network.countryCode === 'JP' || !network.countryCode
-        ? ''
-        : t('dmmIpWarning');
-      if (showMessage) setRuntime(t('networkRefreshed'), false);
-    }).catch(function (error) {
-      byId('network-ip').textContent = t('networkFailed');
-      if (showMessage) setRuntime(errorText(error), true);
+      renderNetworkStatus(network);
+      var failed = !network.ip && !!network.error;
+      if (showMessage) setRuntime(t(failed ? 'networkFailed' : 'networkRefreshed'), failed);
+    }).catch(function () {
+      renderNetworkStatus({ error: true });
+      if (showMessage) setRuntime(t('networkFailed'), true);
     }).finally(function () { networkStatusTask = null; });
     return networkStatusTask;
   }

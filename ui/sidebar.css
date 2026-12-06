@@ -712,6 +712,13 @@ input:focus-visible {
   gap: 3px;
 }
 
+#network-ip {
+  min-width: 0;
+  max-width: 65%;
+  overflow-wrap: anywhere;
+  text-align: end;
+}
+
 .summary-label {
   color: var(--muted);
   font-size: 11px;

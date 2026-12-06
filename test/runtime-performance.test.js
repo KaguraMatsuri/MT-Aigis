@@ -153,7 +153,7 @@ function uiHarness() {
   const document = { visibilityState: 'visible', body: node('body'),
     querySelectorAll(selector) { return selector === '.page' ? ['game', 'vault', 'settings'].map(p => node('page-' + p)) : []; } };
   const context = vm.createContext({
-    document, byId: node, sidebarScrolling: false, pingTasks: {}, networkStatusTask: null,
+    document, byId: node, sidebarScrolling: false, pingTasks: {}, networkStatus: null, networkStatusTask: null,
     pingFields: { a: node('ping-a'), b: node('ping-b'), c: node('ping-c'), d: node('ping-d') },
     t: key => key, errorText: error => error.message, formatBytes: String,
     applyCustomUrlState() {}, updateScrollControl() {}, refreshVault() {}, setRuntime() {},
@@ -222,6 +222,23 @@ test('coalesces repeated UI probe clicks before IPC and allows retries after rej
   gate.reject(new Error('fixture network failure')); await Promise.all(pending);
   assert.equal(Object.keys(h.context.pingTasks).length, 0); assert.equal(h.context.networkStatusTask, null);
   await h.context.runPing('a'); assert.equal(h.calls.filter(c => c === 'network:ping').length, 5);
+});
+
+test('shows a localized network failure and recovers the displayed IP on retry', async () => {
+  const h = uiHarness();
+  const feedback = [];
+  h.context.setRuntime = (message, failed) => feedback.push([message, failed]);
+  h.context.api.invoke = async () => ({ ip: '', error: 'net::ERR_TUNNEL_CONNECTION_FAILED' });
+  await h.context.refreshNetworkStatus(true);
+  assert.equal(h.node('network-ip').textContent, 'networkFailed');
+  assert.equal(h.node('network-region').textContent, 'unknownRegion');
+  assert.deepEqual(feedback.at(-1), ['networkFailed', true]);
+
+  h.context.api.invoke = async () => ({ ip: '2001:db8::42' });
+  await h.context.refreshNetworkStatus(true);
+  assert.equal(h.node('network-ip').textContent, '2001:db8::42');
+  assert.equal(h.node('network-region').textContent, 'unknownRegion');
+  assert.deepEqual(feedback.at(-1), ['networkRefreshed', false]);
 });
 
 function logHarness(options = {}) {

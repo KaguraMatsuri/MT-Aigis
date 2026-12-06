@@ -151,7 +151,7 @@ test('switches sidebar text and accessible labels in all four languages without 
     if (!nodes.has(id)) nodes.set(id, {
       textContent: '',
       value: '3',
-      classList: { contains() { return false; } },
+      classList: { contains() { return false; }, toggle() {} },
       setAttribute(name, value) { this[name] = value; },
     });
     return nodes.get(id);
@@ -174,15 +174,20 @@ test('switches sidebar text and accessible labels in all four languages without 
     alwaysOnTopEnabled: false,
     gameNewsState: null,
     telemetryState: null,
+    vaultState: { exists: true, fields: { email: '-***', password: '***', twofa: '***' } },
+    networkStatus: { ip: '', error: 'net::ERR_TUNNEL_CONNECTION_FAILED' },
     syncMuteState() {},
     applyAlwaysOnTopState() {},
+    updateTotpProgress() {},
   });
   vm.runInContext([
     section(sidebarSource, '  var scrollLabels =', '  var pingFields ='),
     section(sidebarSource, '  function t(', '  function errorText('),
     section(sidebarSource, '  function applyLanguage(', '  function showPage('),
+    section(sidebarSource, '  function renderNetworkStatus(', '  function refreshNetworkStatus('),
     section(sidebarSource, '  function updateScrollControl(', '  function renderCache('),
     section(sidebarSource, '  function renderClickerLabels(', '  function renderClickerHold('),
+    section(sidebarSource, '  function renderVault(', '  function refreshVault('),
     section(sidebarSource, '  function updateUpdateState(', '  function telemetryStatusKey('),
   ].join('\n'), context);
   node('story-skip-key').textContent = 'S';
@@ -193,19 +198,27 @@ test('switches sidebar text and accessible labels in all four languages without 
   assert.equal(node('scroll-level-label').textContent, '標準');
   assert.equal(tooltip.title, '摸魚模式');
   assert.equal(node('btn-story-skip').title, '跳過劇情[S]');
+  assert.equal(node('vault-status-copy').textContent, '點擊即可複製');
+  assert.equal(node('network-ip').textContent, '偵測失敗');
   context.applyLanguage('en');
   assert.equal(label.textContent, 'Settings');
   assert.equal(node('btn-story-skip').title, 'Skip Story[S]');
+  assert.equal(node('vault-status-copy').textContent, 'Click to copy');
+  assert.equal(node('network-ip').textContent, 'Check failed');
   context.updateUpdateState({ status: 'downloading', message: 'Downloading 42%...' });
   context.applyLanguage('ja');
   assert.equal(label.textContent, '設定');
   assert.equal(node('btn-story-skip').title, 'ストーリースキップ[S]');
+  assert.equal(node('vault-status-copy').textContent, 'クリックでコピー');
+  assert.equal(node('network-ip').textContent, '確認失敗');
   assert.equal(node('update-state').textContent, 'Downloading 42%...');
   context.updateUpdateState({ status: 'downloading', message: 'ダウンロード中 42%...' });
   assert.equal(node('update-state').textContent, 'ダウンロード中 42%...');
   context.applyLanguage('zh');
   assert.equal(document.documentElement.lang, 'zh-CN');
   assert.equal(label.textContent, '设置');
+  assert.equal(node('vault-status-copy').textContent, '点击即可复制');
+  assert.equal(node('network-ip').textContent, '检测失败');
 });
 
 test('renders the Traditional Chinese About window using the existing query parameters', () => {
