@@ -489,6 +489,13 @@ function updateNativeAppearance() {
   }
 }
 
+function applyPreferredAppearance() {
+  const view = currentConfig.view;
+  const fullscreen = mainWindow && !mainWindow.isDestroyed() && mainWindow.isFullScreen();
+  const source = view.darkFullscreen && fullscreen ? 'dark' : view.themeSource;
+  if (nativeTheme.themeSource !== source) nativeTheme.themeSource = source;
+}
+
 function configureAboutPanel() {
   if (process.platform !== 'darwin') return;
   const lang = effectiveLanguage();
@@ -957,6 +964,7 @@ function createWindow() {
     mainWindow.focus();
     return;
   }
+  applyPreferredAppearance();
   resetGameContent();
   gameViewLoadingMasked = isGameUrl(getHomeUrl());
   gameViewFallbackHidden = normalizeTelemetryConsent(currentConfig.telemetry.consent) === null;
@@ -993,6 +1001,8 @@ function createWindow() {
     mainWindow.focus();
   });
   mainWindow.on('resize', updateLayout);
+  mainWindow.on('enter-full-screen', applyPreferredAppearance);
+  mainWindow.on('leave-full-screen', applyPreferredAppearance);
   mainWindow.on('blur', () => stopGameClicker(true));
   mainWindow.on('focus', () => {
     if (miniWindowMode && overlayState) overlayView?.webContents.focus();
@@ -1053,6 +1063,7 @@ function createWindow() {
     overlayView = null;
     overlayReady = null;
     overlayState = null;
+    applyPreferredAppearance();
   });
 
   createGameView();
@@ -1510,6 +1521,8 @@ function normalizeConfig(rawConfig) {
       zoomFactor: normalizeZoomFactor(source.view && source.view.zoomFactor),
       scrollLevel: normalizeScrollLevel(source.view && source.view.scrollLevel),
       language: normalizeLanguage(source.view && source.view.language),
+      themeSource: normalizeThemeSource(source.view?.themeSource),
+      darkFullscreen: source.view?.darkFullscreen !== false,
       customUrl: normalizeCustomUrl(source.view && source.view.customUrl) || '',
       alwaysOnTop: !!(source.view && source.view.alwaysOnTop),
       audioVolume: normalizeAudioVolume(source.view && source.view.audioVolume),
@@ -1542,6 +1555,10 @@ function normalizeConfig(rawConfig) {
 
 function isClickerKeyCode(code) {
   return typeof code === 'string' && /^(?:Key[A-Z]|Digit[0-9]|F(?:[1-9]|1[0-2]))$/.test(code);
+}
+
+function normalizeThemeSource(value) {
+  return value === 'light' || value === 'dark' ? value : 'system';
 }
 
 function normalizeAudioVolume(value) {
@@ -3171,6 +3188,25 @@ ipcMain.handle('language:set', (_, language) => {
   return setLanguage(language);
 });
 
+ipcMain.handle('appearance:set', (event, settings) => {
+  if (!isWindowControlSender(event) || !store.getStatus().healthy ||
+    !settings || typeof settings !== 'object' || Array.isArray(settings)) return null;
+  const { themeSource, darkFullscreen } = settings;
+  if ((themeSource !== undefined && themeSource !== normalizeThemeSource(themeSource)) ||
+    (darkFullscreen !== undefined && typeof darkFullscreen !== 'boolean') ||
+    (themeSource === undefined && darkFullscreen === undefined)) return null;
+  const view = {
+    ...currentConfig.view,
+    themeSource: themeSource ?? currentConfig.view.themeSource,
+    darkFullscreen: darkFullscreen ?? currentConfig.view.darkFullscreen,
+  };
+  const nextConfig = { ...currentConfig, view };
+  store.save(nextConfig);
+  currentConfig = nextConfig;
+  applyPreferredAppearance();
+  return { themeSource: view.themeSource, darkFullscreen: view.darkFullscreen };
+});
+
 ipcMain.handle('clicker:settings', async (event, settings) => {
   if (!mainWindow || mainWindow.isDestroyed() || event.sender.id !== mainWindow.webContents.id ||
     !settings || typeof settings !== 'object' || Array.isArray(settings) ||
@@ -3563,7 +3599,6 @@ app.whenReady().then(() => {
   configureAboutPanel();
   setupAutoUpdater();
   Menu.setApplicationMenu(buildAppMenu());
-  updateNativeAppearance();
   nativeTheme.on('updated', updateNativeAppearance);
   createWindow();
   setTimeout(() => checkForUpdates(), 3000);

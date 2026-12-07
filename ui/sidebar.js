@@ -76,6 +76,11 @@
       language: '语言',
       languageHelp: '默认跟随系统语言。',
       langAuto: '自动',
+      colorMode: '颜色模式',
+      colorModeSystem: '跟随系统',
+      colorModeLight: '浅色',
+      colorModeDark: '深色',
+      darkFullscreen: '暗色全屏幕',
       telemetryKicker: '匿名统计',
       telemetryTitle: '使用人数',
       telemetryOnline: '同时在线',
@@ -213,6 +218,11 @@
       language: '語言',
       languageHelp: '預設跟隨系統語言。',
       langAuto: '自動',
+      colorMode: '色彩模式',
+      colorModeSystem: '跟隨系統',
+      colorModeLight: '淺色',
+      colorModeDark: '深色',
+      darkFullscreen: '暗色全螢幕',
       telemetryKicker: '匿名統計',
       telemetryTitle: '使用人數',
       telemetryOnline: '同時在線',
@@ -350,6 +360,11 @@
       language: 'Language',
       languageHelp: 'Follows system language by default.',
       langAuto: 'Auto',
+      colorMode: 'Color Mode',
+      colorModeSystem: 'System',
+      colorModeLight: 'Light',
+      colorModeDark: 'Dark',
+      darkFullscreen: 'Dark in Full Screen',
       telemetryKicker: 'Anonymous Usage',
       telemetryTitle: 'Usage Counts',
       telemetryOnline: 'Online Now',
@@ -487,6 +502,11 @@
       language: '言語',
       languageHelp: '既定ではシステム言語に従います。',
       langAuto: '自動',
+      colorMode: 'カラーモード',
+      colorModeSystem: 'システムに合わせる',
+      colorModeLight: 'ライト',
+      colorModeDark: 'ダーク',
+      darkFullscreen: '全画面時はダークモード',
       telemetryKicker: '匿名統計',
       telemetryTitle: '利用数',
       telemetryOnline: '現在オンライン',
@@ -851,12 +871,38 @@
     return networkStatusTask;
   }
 
+  function installAppearanceSettings(configTask) {
+    var colorMode = byId('color-mode-select');
+    var fullscreen = byId('dark-fullscreen-toggle');
+    var saved;
+
+    function render() {
+      colorMode.value = saved.themeSource || 'system';
+      fullscreen.checked = saved.darkFullscreen !== false;
+      colorMode.disabled = fullscreen.disabled = false;
+    }
+
+    async function save(patch) {
+      colorMode.disabled = fullscreen.disabled = true;
+      var result = await api.invoke('appearance:set', patch).catch(function () { return null; });
+      if (result) saved = result;
+      render();
+      setSettingsMessage(result ? '' : t('error'), !result);
+    }
+
+    configTask.then(function (config) {
+      saved = config.view || {};
+      render();
+    }, function () {
+      setSettingsMessage(t('readFailed'), true);
+    });
+    colorMode.addEventListener('change', function () { save({ themeSource: this.value }); });
+    fullscreen.addEventListener('change', function () { save({ darkFullscreen: this.checked }); });
+  }
+
   function installProxySettings(configTask) {
     var form = byId('proxy-settings');
     var picker = byId('proxy-scheme-picker');
-    var summary = byId('proxy-scheme-summary');
-    var currentScheme = byId('proxy-scheme-current');
-    var choices = picker.querySelectorAll('[data-proxy-scheme]');
     var endpoint = byId('proxy-endpoint-fields');
     var host = byId('proxy-host');
     var port = byId('proxy-port');
@@ -865,8 +911,6 @@
     var save = byId('proxy-save');
     var message = byId('proxy-message');
     var saved = null;
-    var scheme = 'system';
-    var endpointEditing = false;
     var saving = false;
     var canRetry = false;
 
@@ -878,6 +922,7 @@
     }
 
     function draft() {
+      var scheme = picker.value;
       if (scheme === 'system') return { ...saved, enabled: false };
       return {
         enabled: true,
@@ -889,17 +934,10 @@
 
     function syncControls() {
       var locked = !saved || saving;
-      var showEndpoint = scheme !== 'system' && endpointEditing;
-      summary.setAttribute('aria-disabled', String(locked));
+      var showEndpoint = picker.value !== 'system';
+      picker.disabled = locked;
       endpoint.disabled = locked || !showEndpoint;
       endpoint.classList.toggle('hidden', !showEndpoint);
-      if (scheme === 'system') currentScheme.dataset.i18n = 'proxyDefault';
-      else delete currentScheme.dataset.i18n;
-      currentScheme.textContent = scheme === 'system' ? t('proxyDefault') : scheme.toUpperCase();
-      choices.forEach(function (button) {
-        button.disabled = locked;
-        button.setAttribute('aria-pressed', String(button.dataset.proxyScheme === scheme));
-      });
       var next = draft();
       var changed = saved && (next.enabled !== saved.enabled || (showEndpoint &&
         ['scheme', 'host', 'port'].some(function (key) { return next[key] !== saved[key]; })));
@@ -909,11 +947,9 @@
     }
 
     function resetEditor() {
-      scheme = saved.enabled && ['http', 'https', 'socks5'].includes(saved.scheme) ? saved.scheme : 'system';
+      picker.value = saved.enabled && ['http', 'https', 'socks5'].includes(saved.scheme) ? saved.scheme : 'system';
       host.value = saved.host;
       port.value = saved.port;
-      endpointEditing = false;
-      picker.open = false;
       syncControls();
     }
 
@@ -925,27 +961,16 @@
       showMessage('readFailed', true);
     });
 
-    summary.addEventListener('click', function (event) {
-      if (!saved || saving) event.preventDefault();
-    });
-    choices.forEach(function (button) {
-      button.addEventListener('click', function () {
-        scheme = button.dataset.proxyScheme;
-        endpointEditing = scheme !== 'system';
-        picker.open = false;
-        showMessage('');
-        syncControls();
-        (endpointEditing ? host : summary).focus();
-      });
-    });
+    function draftChanged() {
+      showMessage('');
+      syncControls();
+    }
+    picker.addEventListener('change', draftChanged);
+    endpoint.addEventListener('input', draftChanged);
     cancel.addEventListener('click', function () {
       resetEditor();
       showMessage(canRetry ? 'pingFailed' : '', canRetry);
-      summary.focus();
-    });
-    form.addEventListener('input', function () {
-      showMessage('');
-      syncControls();
+      picker.focus();
     });
     form.addEventListener('submit', async function (event) {
       event.preventDefault();
@@ -963,7 +988,7 @@
       } else {
         saved = next;
         resetEditor();
-        summary.focus();
+        picker.focus();
       }
     });
   }
@@ -1684,6 +1709,7 @@
   api.invoke('audio:state').then(renderAudioState).catch(function (error) { setRuntime(errorText(error), true); });
 
   var configTask = api.invoke('config:get');
+  installAppearanceSettings(configTask);
   installProxySettings(configTask);
   configTask.then(function (config) {
     renderClicker(config.clicker, true);

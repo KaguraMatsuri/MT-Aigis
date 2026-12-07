@@ -200,6 +200,18 @@
               <option value="ja">日本語</option>
             </select>
           </div>
+          <div class="settings-row appearance-row">
+            <label for="color-mode-select" data-i18n="colorMode">颜色模式</label>
+            <select id="color-mode-select" disabled>
+              <option value="system" data-i18n="colorModeSystem">跟随系统</option>
+              <option value="light" data-i18n="colorModeLight">浅色</option>
+              <option value="dark" data-i18n="colorModeDark">深色</option>
+            </select>
+          </div>
+          <div class="settings-row appearance-row">
+            <label for="dark-fullscreen-toggle" data-i18n="darkFullscreen">暗色全屏幕</label>
+            <input id="dark-fullscreen-toggle" type="checkbox" role="switch" checked disabled>
+          </div>
         </section>
 
         <section class="card">
@@ -257,17 +269,12 @@
 
         <form id="proxy-settings" class="card" aria-labelledby="proxy-settings-title">
           <h2 id="proxy-settings-title" data-i18n="proxyTitle">自定义代理</h2>
-          <details id="proxy-scheme-picker">
-            <summary id="proxy-scheme-summary" class="control" aria-labelledby="proxy-settings-title proxy-scheme-current" aria-disabled="true">
-              <span id="proxy-scheme-current" data-i18n="proxyDefault">默认</span>
-            </summary>
-            <div class="proxy-scheme-options">
-              <button type="button" class="control" data-proxy-scheme="system" data-i18n="proxyDefault">默认</button>
-              <button type="button" class="control" data-proxy-scheme="http">HTTP</button>
-              <button type="button" class="control" data-proxy-scheme="https">HTTPS</button>
-              <button type="button" class="control" data-proxy-scheme="socks5">SOCKS5</button>
-            </div>
-          </details>
+          <select id="proxy-scheme-picker" aria-labelledby="proxy-settings-title" disabled>
+            <option value="system" data-i18n="proxyDefault">默认</option>
+            <option value="http">HTTP</option>
+            <option value="https">HTTPS</option>
+            <option value="socks5">SOCKS5</option>
+          </select>
           <fieldset id="proxy-endpoint-fields" class="hidden" disabled>
             <label for="proxy-host">
               <span data-i18n="proxyHost">域名或 IP</span>

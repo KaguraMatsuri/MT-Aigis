@@ -145,12 +145,13 @@ test('relocalizes download progress and errors without replacing their update st
   assert.equal(context.updateState.error, '更新に失敗しました');
 });
 
-test('switches sidebar text and accessible labels in all four languages without clearing progress', () => {
+test('switches sidebar text, connection failures and accessible labels without clearing progress', async () => {
   const nodes = new Map();
   function node(id) {
     if (!nodes.has(id)) nodes.set(id, {
       textContent: '',
       value: '3',
+      dataset: {},
       classList: { contains() { return false; }, toggle() {} },
       setAttribute(name, value) { this[name] = value; },
     });
@@ -159,10 +160,12 @@ test('switches sidebar text and accessible labels in all four languages without 
   const label = { dataset: { i18n: 'tabSettings' } };
   const aria = { dataset: { i18nAria: 'customUrl' }, setAttribute(name, value) { this[name] = value; } };
   const tooltip = { dataset: { i18nTitle: 'miniWindow' } };
+  const ping = node('ping-proton');
   const document = {
     documentElement: {},
     querySelectorAll(selector) {
-      return { '[data-i18n]': [label], '[data-i18n-aria]': [aria], '[data-i18n-title]': [tooltip] }[selector];
+      if (selector === '[data-i18n]') return ping.dataset.i18n ? [label, ping] : [label];
+      return { '[data-i18n-aria]': [aria], '[data-i18n-title]': [tooltip] }[selector];
     },
   };
   const context = vm.createContext({
@@ -176,6 +179,9 @@ test('switches sidebar text and accessible labels in all four languages without 
     telemetryState: null,
     vaultState: { exists: true, fields: { email: '-***', password: '***', twofa: '***' } },
     networkStatus: { ip: '', error: 'net::ERR_TUNNEL_CONNECTION_FAILED' },
+    pingTasks: {},
+    pingFields: { proton: ping },
+    api: { async invoke() { return { ok: false, status: 0 }; } },
     syncMuteState() {},
     applyAlwaysOnTopState() {},
     updateTotpProgress() {},
@@ -185,7 +191,7 @@ test('switches sidebar text and accessible labels in all four languages without 
     section(sidebarSource, '  function t(', '  function errorText('),
     section(sidebarSource, '  function applyLanguage(', '  function showPage('),
     section(sidebarSource, '  function renderNetworkStatus(', '  function refreshNetworkStatus('),
-    section(sidebarSource, '  function updateScrollControl(', '  function renderCache('),
+    section(sidebarSource, '  function runPing(', '  function renderCache('),
     section(sidebarSource, '  function renderClickerLabels(', '  function renderClickerHold('),
     section(sidebarSource, '  function renderVault(', '  function refreshVault('),
     section(sidebarSource, '  function updateUpdateState(', '  function telemetryStatusKey('),
@@ -219,6 +225,10 @@ test('switches sidebar text and accessible labels in all four languages without 
   assert.equal(label.textContent, '设置');
   assert.equal(node('vault-status-copy').textContent, '点击即可复制');
   assert.equal(node('network-ip').textContent, '检测失败');
+  await context.runPing('proton');
+  assert.equal(ping.textContent, '失败');
+  context.applyLanguage('en');
+  assert.equal(ping.textContent, 'Failed');
 });
 
 test('renders the Traditional Chinese About window using the existing query parameters', () => {

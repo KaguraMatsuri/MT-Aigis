@@ -52,6 +52,7 @@ function fixture(t) {
     clickerWarningAbort: null, currentConfig: { view: { sidebarCollapsed: false }, session: { cookies: [] } },
     effectiveLanguage: () => 'en', appText: key => key, waitForTelemetryConsent: async () => true,
     ensureOverlayView: async () => true, applyOverlayBounds: () => true, syncGameClicker: async () => {},
+    applyPreferredAppearance() {},
     syncGameViewVisibility() {}, stopGameClicker() {}, stopAnonymousUsageForWindow() {},
     resolveTelemetryConsentWaiters() {}, resetGameContent() {}, cancelSidebarTransition() {},
     async flushDebugLog() { events.push({ channel: 'logs-flushed' }); },
