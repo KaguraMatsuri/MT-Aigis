@@ -152,6 +152,8 @@ const APP_TEXT = {
     updateDownloadingPercent: '正在下载 {percent}%...',
     updateVerifying: '正在校验安装包',
     updateProgressTitle: '更新进度',
+    updatePreviewTitle: '更新进度预览',
+    updatePreviewFinished: '预览完成',
     updateProgressHide: '隐藏进度',
     updateProgressClose: '关闭',
     updateCurrent: '未检测到更新',
@@ -185,6 +187,8 @@ const APP_TEXT = {
     updateDownloadingPercent: '正在下載 {percent}%...',
     updateVerifying: '正在驗證安裝套件',
     updateProgressTitle: '更新進度',
+    updatePreviewTitle: '更新進度預覽',
+    updatePreviewFinished: '預覽完成',
     updateProgressHide: '隱藏進度',
     updateProgressClose: '關閉',
     updateCurrent: '未偵測到更新',
@@ -218,6 +222,8 @@ const APP_TEXT = {
     updateDownloadingPercent: 'Downloading {percent}%...',
     updateVerifying: 'Verifying the installer',
     updateProgressTitle: 'Update progress',
+    updatePreviewTitle: 'Update progress preview',
+    updatePreviewFinished: 'Preview complete',
     updateProgressHide: 'Hide progress',
     updateProgressClose: 'Close',
     updateCurrent: 'No update found',
@@ -251,6 +257,8 @@ const APP_TEXT = {
     updateDownloadingPercent: 'ダウンロード中 {percent}%...',
     updateVerifying: 'インストーラを検証しています',
     updateProgressTitle: 'アップデートの進行状況',
+    updatePreviewTitle: 'アップデート進行状況のプレビュー',
+    updatePreviewFinished: 'プレビュー完了',
     updateProgressHide: '進行状況を非表示',
     updateProgressClose: '閉じる',
     updateCurrent: '更新はありません',
@@ -624,18 +632,19 @@ function setUpdateState(status, messageKey, extra = {}, values = {}) {
 }
 
 function updateProgressOverlayState() {
-  const { status, message, version, percent } = updateState;
-  const ending = status === 'opening' || status === 'opened';
+  const { status, message, version, percent, preview } = updateState;
+  const finished = status === 'opened' || status === 'preview-complete';
+  const ending = status === 'opening' || finished;
   const failed = status === 'error';
   if (!ending && !failed && !['preparing', 'downloading', 'verifying'].includes(status)) return null;
   const progress = ending ? 100 : percent ?? null;
   return {
     kind: 'app-update-progress',
     language: effectiveLanguage(),
-    title: appText('updateProgressTitle'),
+    title: appText(preview ? 'updatePreviewTitle' : 'updateProgressTitle'),
     date: version ? `v${version}` : '',
     body: message,
-    closeLabel: appText(failed || status === 'opened' ? 'updateProgressClose' : 'updateProgressHide'),
+    closeLabel: appText(failed || finished ? 'updateProgressClose' : 'updateProgressHide'),
     progress: failed ? undefined : progress,
   };
 }
@@ -821,6 +830,7 @@ async function showUpdateNotification(release) {
 }
 
 async function showSeedUpdateNotification() {
+  if (app.commandLine?.hasSwitch('preview-update-progress')) return showUpdateProgressPreview();
   try {
     await readLatestGithubRelease();
   } catch (error) {
@@ -836,6 +846,21 @@ async function showSeedUpdateNotification() {
     version: seed.version,
     release: seed,
   });
+  return updateState;
+}
+
+async function showUpdateProgressPreview() {
+  const wait = (duration) => new Promise((resolve) => setTimeout(resolve, duration));
+  setUpdateState('preparing', 'updatePreparing', { preview: true });
+  showUpdateProgress();
+  await wait(850);
+  for (let percent = 0; percent < 100; percent += 5) {
+    setUpdateState('downloading', 'updateDownloadingPercent', {}, { percent });
+    await wait(750);
+  }
+  setUpdateState('verifying', 'updateVerifying');
+  await wait(1250);
+  setUpdateState('preview-complete', 'updatePreviewFinished');
   return updateState;
 }
 
@@ -926,7 +951,7 @@ function setupAutoUpdater() {
 
 function checkForUpdates() {
   if (updateDownloadTask) return updateDownloadTask;
-  setUpdateState('checking', 'updateChecking', { version: '', release: null });
+  setUpdateState('checking', 'updateChecking', { version: '', release: null, preview: false });
   if (!app.isPackaged) {
     updateDownloadTask = showSeedUpdateNotification()
       .finally(() => {

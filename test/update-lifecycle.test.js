@@ -199,6 +199,27 @@ test('can hide the progress overlay while the same download finishes', async t =
   assert.ok(h.events.some(event => event.channel === 'update:state' && event.value.status === 'verifying'));
 });
 
+test('runs the opt-in development preview without requesting or opening an installer', async t => {
+  const h = fixture(t), c = h.context;
+  c.app.isPackaged = false;
+  c.app.commandLine = { hasSwitch: name => name === 'preview-update-progress' };
+  c.shell.openPath = () => assert.fail('Preview must not open an installer');
+  const pending = c.checkForUpdates();
+  await turn();
+  assert.equal(c.overlayState.title, 'updatePreviewTitle');
+  assert.equal(c.overlayState.body, 'updatePreparing');
+  for (let index = 0; index < 22; index++) {
+    h.timers[index].callback();
+    await turn();
+  }
+  assert.equal((await pending).status, 'preview-complete');
+  assert.equal(c.overlayState.progress, 100);
+  assert.equal(c.overlayState.body, 'updatePreviewFinished');
+  assert.equal(c.overlayState.closeLabel, 'updateProgressClose');
+  assert.ok(h.events.some(event => event.value?.kind === 'app-update-progress' && event.value.progress === 50));
+  assert.equal(h.counts.manifest + h.counts.release + h.counts.download + h.counts.quit, 0);
+});
+
 test('locks the selected download to its version even if latest changes before confirmation', async t => {
   const h = fixture(t), c = h.context, fetch = c.fetch; let latest = '1.3.0', requested;
   c.fetch = async url => {
