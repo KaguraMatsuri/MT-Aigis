@@ -199,16 +199,27 @@ test('can hide the progress overlay while the same download finishes', async t =
   assert.ok(h.events.some(event => event.channel === 'update:state' && event.value.status === 'verifying'));
 });
 
-test('runs the opt-in development preview without requesting or opening an installer', async t => {
+test('uses the update notice and awaits confirmation before starting the development preview', async t => {
   const h = fixture(t), c = h.context;
   c.app.isPackaged = false;
   c.app.commandLine = { hasSwitch: name => name === 'preview-update-progress' };
   c.shell.openPath = () => assert.fail('Preview must not open an installer');
   const pending = c.checkForUpdates();
+  assert.equal(c.updateState.status, 'checking');
+  assert.equal(c.overlayState, null);
+  h.timers[0].callback();
+  await turn();
+  assert.equal(c.overlayState.kind, 'app-update');
+  assert.equal(c.overlayState.title, 'updatePreviewOffer');
+  assert.equal(c.overlayState.date, 'v1.2.1');
+  assert.equal(c.overlayState.visitLabel, 'updatePromptDownload');
+  assert.equal(c.updateState.status, 'available');
+  assert.equal(h.timers.length, 1);
+  assert.equal(h.handlers.get('native-overlay:update-respond')({ sender: { id: 2 } }, 'install'), true);
   await turn();
   assert.equal(c.overlayState.title, 'updatePreviewTitle');
   assert.equal(c.overlayState.body, 'updatePreparing');
-  for (let index = 0; index < 22; index++) {
+  for (let index = 1; index < 23; index++) {
     h.timers[index].callback();
     await turn();
   }
@@ -217,6 +228,20 @@ test('runs the opt-in development preview without requesting or opening an insta
   assert.equal(c.overlayState.body, 'updatePreviewFinished');
   assert.equal(c.overlayState.closeLabel, 'updateProgressClose');
   assert.ok(h.events.some(event => event.value?.kind === 'app-update-progress' && event.value.progress === 50));
+  assert.equal(h.counts.manifest + h.counts.release + h.counts.download + h.counts.quit, 0);
+});
+
+test('postpones a preview update without starting download progress', async t => {
+  const h = fixture(t), c = h.context;
+  c.app.isPackaged = false;
+  c.app.commandLine = { hasSwitch: name => name === 'preview-update-progress' };
+  const pending = c.checkForUpdates();
+  h.timers[0].callback();
+  await turn();
+  assert.equal(h.handlers.get('native-overlay:update-respond')({ sender: { id: 2 } }, 'later'), true);
+  assert.equal((await pending).status, 'deferred');
+  assert.equal(c.overlayState, null);
+  assert.equal(h.timers.length, 1);
   assert.equal(h.counts.manifest + h.counts.release + h.counts.download + h.counts.quit, 0);
 });
 

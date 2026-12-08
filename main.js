@@ -153,6 +153,8 @@ const APP_TEXT = {
     updateVerifying: '正在校验安装包',
     updateProgressTitle: '更新进度',
     updatePreviewTitle: '更新进度预览',
+    updatePreviewOffer: 'MT-Aigis {version} 更新预览',
+    updatePreviewNotes: '这是模拟更新。选择「下载更新」可查看进度弹窗，不会下载或安装任何文件。',
     updatePreviewFinished: '预览完成',
     updateProgressHide: '隐藏进度',
     updateProgressClose: '关闭',
@@ -188,6 +190,8 @@ const APP_TEXT = {
     updateVerifying: '正在驗證安裝套件',
     updateProgressTitle: '更新進度',
     updatePreviewTitle: '更新進度預覽',
+    updatePreviewOffer: 'MT-Aigis {version} 更新預覽',
+    updatePreviewNotes: '這是模擬更新。選擇「下載更新」可查看進度彈窗，不會下載或安裝任何檔案。',
     updatePreviewFinished: '預覽完成',
     updateProgressHide: '隱藏進度',
     updateProgressClose: '關閉',
@@ -223,6 +227,8 @@ const APP_TEXT = {
     updateVerifying: 'Verifying the installer',
     updateProgressTitle: 'Update progress',
     updatePreviewTitle: 'Update progress preview',
+    updatePreviewOffer: 'MT-Aigis {version} update preview',
+    updatePreviewNotes: 'This is a simulated update. Choose Download Update to preview the progress dialog. No files will be downloaded or installed.',
     updatePreviewFinished: 'Preview complete',
     updateProgressHide: 'Hide progress',
     updateProgressClose: 'Close',
@@ -258,6 +264,8 @@ const APP_TEXT = {
     updateVerifying: 'インストーラを検証しています',
     updateProgressTitle: 'アップデートの進行状況',
     updatePreviewTitle: 'アップデート進行状況のプレビュー',
+    updatePreviewOffer: 'MT-Aigis {version} アップデートのプレビュー',
+    updatePreviewNotes: 'これはアップデートのプレビューです。ダウンロードを選ぶと進行状況を確認できます。ファイルのダウンロードやインストールは行いません。',
     updatePreviewFinished: 'プレビュー完了',
     updateProgressHide: '進行状況を非表示',
     updateProgressClose: '閉じる',
@@ -829,8 +837,12 @@ async function showUpdateNotification(release) {
   });
 }
 
+function isUpdateProgressPreview() {
+  return !app.isPackaged && app.commandLine?.hasSwitch('preview-update-progress');
+}
+
 async function showSeedUpdateNotification() {
-  if (app.commandLine?.hasSwitch('preview-update-progress')) return showUpdateProgressPreview();
+  if (isUpdateProgressPreview()) return showUpdateProgressPreview();
   try {
     await readLatestGithubRelease();
   } catch (error) {
@@ -851,7 +863,21 @@ async function showSeedUpdateNotification() {
 
 async function showUpdateProgressPreview() {
   const wait = (duration) => new Promise((resolve) => setTimeout(resolve, duration));
-  setUpdateState('preparing', 'updatePreparing', { preview: true });
+  await wait(450);
+  const [major, minor, patch] = appVersionValue().split('.');
+  const version = `${major}.${minor}.${Number(patch) + 1}`;
+  const release = {
+    version,
+    displayVersion: `v${version}`,
+    title: appText('updatePreviewOffer', { version }),
+    notes: appText('updatePreviewNotes'),
+  };
+  setUpdateState('available', 'updateAvailable', { version, release, preview: true }, { version: release.displayVersion });
+  if (await showUpdateNotification(release) !== 'install') {
+    setUpdateState('deferred', 'updateDeferred');
+    return updateState;
+  }
+  setUpdateState('preparing', 'updatePreparing');
   showUpdateProgress();
   await wait(850);
   for (let percent = 0; percent < 100; percent += 5) {
@@ -3709,7 +3735,7 @@ app.whenReady().then(() => {
   Menu.setApplicationMenu(buildAppMenu());
   nativeTheme.on('updated', updateNativeAppearance);
   createWindow();
-  setTimeout(() => checkForUpdates(), 3000);
+  if (!isUpdateProgressPreview()) setTimeout(() => checkForUpdates(), 3000);
   app.on('activate', () => {
     if (quitAfterFlush) return;
     if (miniWindowMode) closeMiniWindow();
