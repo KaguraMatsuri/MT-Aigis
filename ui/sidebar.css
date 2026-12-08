@@ -141,7 +141,7 @@ button:disabled {
   bottom: var(--bottom-bar-height);
   left: 0;
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: center;
   overflow: hidden;
   container-type: size;
