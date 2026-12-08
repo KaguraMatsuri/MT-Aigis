@@ -1389,6 +1389,23 @@ body.sidebar-collapsed .game-actions {
   min-height: 44px;
 }
 
+#native-overlay-progress:not([hidden]) {
+  display: block;
+  width: calc(100% - 48px);
+  height: 8px;
+  margin: 14px 24px 0;
+  accent-color: var(--accent);
+}
+
+.update-dialog[data-kind="app-update-progress"] .update-dialog-actions {
+  grid-template-columns: 1fr;
+  justify-items: end;
+}
+
+.update-dialog[data-kind="app-update-progress"] #native-overlay-close {
+  padding-inline: 16px;
+}
+
 html.native-overlay-root,
 body.native-overlay-page {
   background: transparent;

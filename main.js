@@ -148,7 +148,12 @@ const APP_TEXT = {
     clickerWarning: '剧情跳过功能实现方式为在游戏中进行的随机散布自动点击, 可能会有一定的风险, 请谨慎考虑后使用. 此功能可在设置页彻底关闭.',
     updateChecking: '检查中',
     updateAvailable: '发现新版本 {version}',
+    updatePreparing: '正在连接下载服务器',
     updateDownloadingPercent: '正在下载 {percent}%...',
+    updateVerifying: '正在校验安装包',
+    updateProgressTitle: '更新进度',
+    updateProgressHide: '隐藏进度',
+    updateProgressClose: '关闭',
     updateCurrent: '未检测到更新',
     updateDeferred: '已暂缓本次更新',
     updateOpening: '正在打开安装器',
@@ -176,7 +181,12 @@ const APP_TEXT = {
     clickerWarning: '劇情跳過功能透過在遊戲中隨機分布的自動點擊實現, 可能有一定風險, 請審慎考慮後使用. 可在設定頁完全關閉此功能.',
     updateChecking: '檢查中',
     updateAvailable: '發現新版本 {version}',
+    updatePreparing: '正在連線至下載伺服器',
     updateDownloadingPercent: '正在下載 {percent}%...',
+    updateVerifying: '正在驗證安裝套件',
+    updateProgressTitle: '更新進度',
+    updateProgressHide: '隱藏進度',
+    updateProgressClose: '關閉',
     updateCurrent: '未偵測到更新',
     updateDeferred: '已暫緩本次更新',
     updateOpening: '正在開啟安裝程式',
@@ -204,7 +214,12 @@ const APP_TEXT = {
     clickerWarning: 'Story skipping automatically clicks at random positions in the game. This may carry some risk, so consider it carefully before using it. You can turn this feature off completely in Settings.',
     updateChecking: 'Checking',
     updateAvailable: 'Version {version} is available',
+    updatePreparing: 'Connecting to the download server',
     updateDownloadingPercent: 'Downloading {percent}%...',
+    updateVerifying: 'Verifying the installer',
+    updateProgressTitle: 'Update progress',
+    updateProgressHide: 'Hide progress',
+    updateProgressClose: 'Close',
     updateCurrent: 'No update found',
     updateDeferred: 'Update postponed for this launch',
     updateOpening: 'Opening installer',
@@ -232,7 +247,12 @@ const APP_TEXT = {
     clickerWarning: 'ストーリースキップ機能は、ゲーム内のランダムな位置を自動でクリックします。利用にはリスクが伴う場合があるため、慎重に検討してから使用してください。設定から完全に無効化できます。',
     updateChecking: '確認中',
     updateAvailable: '新しいバージョン {version} があります',
+    updatePreparing: 'ダウンロードサーバーに接続しています',
     updateDownloadingPercent: 'ダウンロード中 {percent}%...',
+    updateVerifying: 'インストーラを検証しています',
+    updateProgressTitle: 'アップデートの進行状況',
+    updateProgressHide: '進行状況を非表示',
+    updateProgressClose: '閉じる',
     updateCurrent: '更新はありません',
     updateDeferred: '今回の更新を延期しました',
     updateOpening: 'インストーラを開いています',
@@ -590,11 +610,46 @@ function setUpdateState(status, messageKey, extra = {}, values = {}) {
     ...updateState,
     status,
     message,
+    percent: status === 'downloading' ? values.percent : null,
     error: status === 'error' ? message : '',
     ...extra,
   };
   sendToRenderer('update:state', updateState);
+  if (overlayState?.kind === 'app-update-progress') {
+    const progress = updateProgressOverlayState();
+    if (progress) updateOverlay(progress);
+    else closeOverlay();
+  }
   debugLog('update-state', updateState);
+}
+
+function updateProgressOverlayState() {
+  const { status, message, version, percent } = updateState;
+  const ending = status === 'opening' || status === 'opened';
+  const failed = status === 'error';
+  if (!ending && !failed && !['preparing', 'downloading', 'verifying'].includes(status)) return null;
+  const progress = ending ? 100 : percent ?? null;
+  return {
+    kind: 'app-update-progress',
+    language: effectiveLanguage(),
+    title: appText('updateProgressTitle'),
+    date: version ? `v${version}` : '',
+    body: message,
+    closeLabel: appText(failed || status === 'opened' ? 'updateProgressClose' : 'updateProgressHide'),
+    progress: failed ? undefined : progress,
+  };
+}
+
+function showUpdateProgress() {
+  const initialState = updateState;
+  showOverlay(updateProgressOverlayState()).then((opened) => {
+    if (!opened || overlayState?.kind !== 'app-update-progress' || updateState === initialState) return;
+    const progress = updateProgressOverlayState();
+    if (progress) updateOverlay(progress);
+    else closeOverlay();
+  }).catch((error) => {
+    debugLog('update-overlay-error', error && error.message ? error.message : String(error));
+  });
 }
 
 function updateErrorMessageKey(error, phase = 'checking') {
@@ -803,7 +858,6 @@ async function downloadUpdateDmg(manifest) {
     const response = await fetchBinary(dmg.downloadUrl, controller.signal);
     clearTimeout(timeout);
     timeout = setTimeout(() => controller.abort(), 30000);
-    const total = Number.parseInt(response.headers.get('content-length') || '', 10) || dmg.size;
     let received = 0;
     let lastPercent = -1;
     let lastProgressAt = 0;
@@ -816,7 +870,7 @@ async function downloadUpdateDmg(manifest) {
           timeout = setTimeout(() => controller.abort(), 30000);
           received += chunk.length;
           if (received > dmg.size) throw new Error('update size mismatch');
-          const percent = total > 0 ? Math.min(99, Math.round((received / total) * 100)) : 0;
+          const percent = Math.min(99, Math.floor((received / dmg.size) * 100));
           const now = Date.now();
           if (percent !== lastPercent && (lastPercent < 0 || now - lastProgressAt >= 100)) {
             setUpdateState('downloading', 'updateDownloadingPercent', { version }, { percent });
@@ -833,6 +887,7 @@ async function downloadUpdateDmg(manifest) {
     timeout = null;
     const stat = fs.lstatSync(tempPath);
     if (!stat.isFile() || stat.size !== dmg.size || received !== dmg.size) throw new Error('update size mismatch');
+    setUpdateState('verifying', 'updateVerifying');
     const digest = crypto.createHash('sha512');
     verificationStream = fs.createReadStream(tempPath);
     for await (const chunk of verificationStream) digest.update(chunk);
@@ -901,6 +956,8 @@ function checkForUpdates() {
       }, { version: release.displayVersion });
       const action = await showUpdateNotification(release);
       if (action === 'install') {
+        setUpdateState('preparing', 'updatePreparing');
+        showUpdateProgress();
         return downloadUpdateDmg(manifest).then(openInstallerAndQuit);
       }
       setUpdateState('deferred', 'updateDeferred', {
@@ -1606,7 +1663,7 @@ function effectiveLanguage() {
 function normalizeOverlayState(payload, previous) {
   const source = payload || {};
   const kind = source.kind || (previous && previous.kind) || '';
-  if (!['game-news', 'app-update', 'clicker-consent'].includes(kind)) return null;
+  if (!['game-news', 'app-update', 'app-update-progress', 'clicker-consent'].includes(kind)) return null;
   const base = previous && previous.kind === kind ? previous : {};
   const text = (key, limit) => String(
     Object.prototype.hasOwnProperty.call(source, key) ? source[key] : base[key] || ''
@@ -1620,10 +1677,15 @@ function normalizeOverlayState(payload, previous) {
     body: text('body', 12000),
     closeLabel: text('closeLabel', 80),
     visitLabel: text('visitLabel', 80),
+    progress: kind === 'app-update-progress' ? source.progress : undefined,
     url: kind === 'game-news' ? trustedGameNewsUrl(
       Object.prototype.hasOwnProperty.call(source, 'url') ? source.url : base.url
     ) : '',
   };
+}
+
+function isUpdateOverlay(kind) {
+  return kind === 'app-update' || kind === 'app-update-progress';
 }
 
 function applyOverlayBounds() {
@@ -1667,15 +1729,15 @@ async function showOverlay(payload, signal) {
   if (!mainWindow || mainWindow.isDestroyed() || signal?.aborted) return false;
   const nextState = normalizeOverlayState(payload, null);
   if (!nextState) return false;
-  if (nextState.kind !== 'app-update' &&
-    (overlayState?.kind === 'app-update' || (gameViewFallbackHidden && updatePrompt))) return false;
+  if (!isUpdateOverlay(nextState.kind) &&
+    (isUpdateOverlay(overlayState?.kind) || (gameViewFallbackHidden && updatePrompt))) return false;
   if (nextState.kind !== 'clicker-consent' && clickerWarningAbort) clickerWarningAbort.abort();
   stopGameClicker();
   const ready = await ensureOverlayView();
   if (!ready || !mainWindow || mainWindow.isDestroyed() ||
     !overlayView || overlayView.webContents.isDestroyed() || signal?.aborted) return false;
-  if (nextState.kind !== 'app-update' &&
-    (overlayState?.kind === 'app-update' || (gameViewFallbackHidden && updatePrompt))) return false;
+  if (!isUpdateOverlay(nextState.kind) &&
+    (isUpdateOverlay(overlayState?.kind) || (gameViewFallbackHidden && updatePrompt))) return false;
   if (overlayState && overlayState.kind !== nextState.kind) {
     sendToRenderer('native-overlay:closed', { kind: overlayState.kind });
   }
@@ -3089,7 +3151,7 @@ ipcMain.handle('native-overlay:open', (event, payload) => {
   if (
     !mainWindow ||
     mainWindow.isDestroyed() ||
-    event.sender.id !== mainWindow.webContents.id || payload?.kind === 'clicker-consent'
+    event.sender.id !== mainWindow.webContents.id || payload?.kind !== 'game-news'
   ) return false;
   return showOverlay(payload);
 });
@@ -3099,7 +3161,7 @@ ipcMain.handle('native-overlay:update', (event, payload) => {
     !mainWindow ||
     mainWindow.isDestroyed() ||
     event.sender.id !== mainWindow.webContents.id ||
-    payload?.kind === 'clicker-consent' || overlayState?.kind === 'clicker-consent'
+    payload?.kind !== 'game-news' || overlayState?.kind !== 'game-news'
   ) return false;
   return updateOverlay(payload);
 });

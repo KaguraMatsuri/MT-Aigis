@@ -59,6 +59,7 @@ function harness(options = {}) {
       headers: { get() { return String(options.totalBytes); } }, body: options.body,
     })),
     setUpdateState(status, key, _extra, values) {
+      if (status === 'verifying') { assert.equal(key, 'updateVerifying'); return; }
       assert.equal(key, 'updateDownloadingPercent');
       states.push({ status, percent: values.percent });
     },
@@ -192,6 +193,7 @@ function updateCheckHarness(options = {}) {
     async readLatestGithubRelease() { calls.release++; return null; },
     appVersionValue() { return '1.2.0'; },
     async showUpdateNotification() { calls.prompt++; return 'install'; },
+    showUpdateProgress() {},
     async downloadUpdateDmg() {
       calls.download++;
       return options.download ? options.download(context, calls.download) : '/virtual/update.dmg';

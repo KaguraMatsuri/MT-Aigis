@@ -760,8 +760,9 @@ function overlayUi() {
   let onState;
   function node(id) {
     if (!nodes.has(id)) nodes.set(id, {
-      open: false, hidden: false, disabled: false, textContent: '', listeners: new Map(),
+      open: false, hidden: false, disabled: false, textContent: '', dataset: {}, listeners: new Map(),
       addEventListener(type, listener) { this.listeners.set(type, listener); },
+      removeAttribute(name) { delete this[name]; },
       showModal() { this.open = true; }, close() { this.open = false; }, focus() { this.focused = true; },
       getBoundingClientRect() { return { left: 100, top: 100, right: 600, bottom: 400 }; },
     });

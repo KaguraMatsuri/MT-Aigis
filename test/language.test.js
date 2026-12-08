@@ -26,6 +26,7 @@ function mainHarness(options = {}) {
     currentConfig: { view: { language: options.language || 'auto' } },
     updateState: { status: 'idle', message: '', version: '', error: '' },
     updateMessage: null,
+    overlayState: null,
     sendToRenderer(channel, state) { notifications.push({ channel, state }); },
     debugLog() {},
     app: {
@@ -265,7 +266,7 @@ test('keeps Traditional Chinese through overlay state updates and rendering', ()
   let onState;
   const nodes = new Map();
   function node(id) {
-    if (!nodes.has(id)) nodes.set(id, { addEventListener() {}, showModal() { this.open = true; }, focus() {} });
+    if (!nodes.has(id)) nodes.set(id, { dataset: {}, addEventListener() {}, removeAttribute() {}, showModal() { this.open = true; }, focus() {} });
     return nodes.get(id);
   }
   const document = {
