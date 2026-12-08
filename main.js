@@ -101,7 +101,6 @@ const NETWORK_TARGETS = {
     label: 'dmm.com',
     probes: [
       DEFAULT_URL,
-      'https://www.dmm.com/favicon.ico',
       'https://accounts.dmm.com/favicon.ico',
     ],
   },
@@ -2290,10 +2289,16 @@ function getNetworkStatus() {
   return networkStatusTask;
 }
 
-async function readNetworkLookup(url) {
-  const response = await fetchThroughGameSession(url, {
-    signal: AbortSignal.timeout(NETWORK_REQUEST_TIMEOUT_MS),
-  });
+function isValidNetworkIp(ip) {
+  return typeof ip === 'string' && isIP(ip) !== 0;
+}
+
+function networkCountryCode(value) {
+  return typeof value === 'string' && value !== 'XX' && /^[A-Z]{2}$/.test(value) ? value : '';
+}
+
+async function readNetworkLookup(url, signal) {
+  const response = await fetchThroughGameSession(url, { signal });
   if (!response.ok) {
     if (response.body) response.body.cancel().catch(() => {});
     throw new Error('HTTP ' + response.status);
@@ -2311,12 +2316,15 @@ async function readNetworkStatus() {
     userAgent: CHROME_UA,
     error: '',
   };
+  const regionSignal = AbortSignal.timeout(NETWORK_REQUEST_TIMEOUT_MS);
   try {
-    const geo = await readNetworkLookup('https://ipwho.is/');
-    if (geo?.success === true && isIP(geo.ip)) {
+    // Reserve time for the backup within the shared region lookup deadline.
+    const primarySignal = AbortSignal.any([regionSignal, AbortSignal.timeout(3000)]);
+    const geo = await readNetworkLookup('https://ipwho.is/', primarySignal);
+    if (geo?.success === true && isValidNetworkIp(geo.ip)) {
       snapshot.ip = geo.ip;
       snapshot.country = geo.country || '';
-      snapshot.countryCode = geo.country_code || '';
+      snapshot.countryCode = networkCountryCode(geo.country_code);
       snapshot.city = geo.city || '';
       snapshot.provider = geo.connection?.org || geo.connection?.isp || '';
       if (snapshot.countryCode) return snapshot;
@@ -2324,13 +2332,15 @@ async function readNetworkStatus() {
   } catch {}
 
   try {
-    const geo = await readNetworkLookup('https://api.country.is/?fields=city,asn');
-    if (isIP(geo?.ip) && typeof geo.country === 'string' && /^[A-Z]{2}$/.test(geo.country)) {
+    regionSignal.throwIfAborted();
+    const geo = await readNetworkLookup('https://api.country.is/?fields=city,asn', regionSignal);
+    const countryCode = networkCountryCode(geo?.country);
+    if (isValidNetworkIp(geo?.ip) && (!snapshot.ip || countryCode)) {
       return {
         ...snapshot,
         ip: geo.ip,
         country: '',
-        countryCode: geo.country,
+        countryCode,
         city: geo.city || '',
         provider: geo.asn?.organization || '',
       };
@@ -2339,8 +2349,8 @@ async function readNetworkStatus() {
 
   if (snapshot.ip) return snapshot;
   try {
-    const data = await readNetworkLookup('https://api.ipify.org?format=json');
-    if (!isIP(data?.ip)) throw new Error('Invalid IP address response.');
+    const data = await readNetworkLookup('https://api.ipify.org?format=json', AbortSignal.timeout(NETWORK_REQUEST_TIMEOUT_MS));
+    if (!isValidNetworkIp(data?.ip)) throw new Error('Invalid IP address response.');
     snapshot.ip = data.ip;
   } catch (error) {
     snapshot.error = error && error.message ? error.message : String(error);

@@ -268,15 +268,19 @@ test('keeps the no-update result when the manifest version matches the installed
 });
 
 test('falls back to an IP-only lookup in the same session when geolocation fails', async () => {
-  const signals = [], urls = [];
+  const signals = [], urls = [], deadlines = [];
   const context = vm.createContext({
     CHROME_UA: 'fixture',
     NETWORK_REQUEST_TIMEOUT_MS: 5000,
     isIP,
     networkStatusTask: null,
-    AbortSignal: { timeout(delay) { assert.equal(delay, 5000); const signal = new AbortController().signal; signals.push(signal); return signal; } },
+    AbortSignal: { any: AbortSignal.any, timeout(delay) {
+      deadlines.push(delay);
+      return new AbortController().signal;
+    } },
     async fetchThroughGameSession(url, options) {
       assert.ok(options.signal);
+      signals.push(options.signal);
       urls.push(url);
       if (url.includes('ipify')) return { ok: true, async json() { return { ip: '192.0.2.1' }; } };
       throw new Error('fixture region timeout');
@@ -289,6 +293,7 @@ test('falls back to an IP-only lookup in the same session when geolocation fails
   assert.equal(status.error, '');
   assert.deepEqual(urls, ['https://ipwho.is/', 'https://api.country.is/?fields=city,asn', 'https://api.ipify.org?format=json']);
   assert.equal(new Set(signals).size, 3);
+  assert.deepEqual(deadlines, [5000, 3000, 5000]);
 });
 
 test('isolates overlapping downloads from two client instances sharing Downloads', async () => {

@@ -161,6 +161,48 @@ test('recovers exit IP and region together when the primary lookup cannot connec
   assert.equal(result.provider, 'Fixture Network');
 });
 
+test('rejects array addresses and keeps a valid backup IP with no recognized country', async () => {
+  const addresses = [];
+  const h = networkHarness(async url => {
+    addresses.push(url);
+    return { ok: true, json: async () => url === 'https://ipwho.is/'
+      ? { success: true, ip: ['192.0.2.1'], country_code: 'JP' }
+      : { ip: '198.51.100.2', country: 'T1' } };
+  });
+  const result = await h.context.getNetworkStatus();
+  assert.deepEqual(addresses, ['https://ipwho.is/', 'https://api.country.is/?fields=city,asn']);
+  assert.equal(result.ip, '198.51.100.2');
+  assert.equal(result.countryCode, '');
+  assert.equal(result.error, '');
+});
+
+test('shares the region deadline across both providers and reserves time for IP-only fallback', async () => {
+  const deadlines = [], requests = [];
+  const first = deferred(), second = deferred();
+  const h = networkHarness((url, { signal }) => {
+    requests.push({ url, signal });
+    if (requests.length === 3) return Promise.resolve({ ok: true, json: async () => ({ ip: '192.0.2.1' }) });
+    const waiting = requests.length === 1 ? first : second;
+    signal.addEventListener('abort', () => waiting.reject(signal.reason), { once: true });
+    return waiting.promise;
+  });
+  h.context.AbortSignal = { any: AbortSignal.any, timeout(delay) {
+    const controller = new AbortController();
+    deadlines.push({ controller, delay });
+    return controller.signal;
+  } };
+  const pending = h.context.getNetworkStatus();
+  assert.deepEqual(deadlines.map(item => item.delay), [5000, 3000]);
+  deadlines[1].controller.abort();
+  await turn();
+  assert.equal(requests[1].signal, deadlines[0].controller.signal);
+  deadlines[0].controller.abort();
+  assert.equal((await pending).ip, '192.0.2.1');
+  assert.deepEqual(deadlines.map(item => item.delay), [5000, 3000, 5000]);
+  assert.equal(requests[2].url, 'https://api.ipify.org?format=json');
+  assert.equal(requests[2].signal, deadlines[2].controller.signal);
+});
+
 test('probes a small Proton resource instead of requesting a range of its compressed homepage', async () => {
   const h = networkHarness(async (url, options) => {
     assert.equal(url, 'https://proton.me/favicon.ico');
@@ -181,7 +223,7 @@ test('prioritizes the DMM game host and measures the responding attempt', async 
     return { status: 206 };
   }, () => time);
   const result = await h.context.pingTarget('dmm');
-  assert.deepEqual(addresses, [DEFAULT_URL, 'https://www.dmm.com/favicon.ico']);
+  assert.deepEqual(addresses, [DEFAULT_URL, 'https://accounts.dmm.com/favicon.ico']);
   assert.equal(signals[0], signals[1]);
   assert.equal(result.ms, 125);
   assert.equal(result.ok, true);
