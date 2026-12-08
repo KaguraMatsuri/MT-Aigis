@@ -287,9 +287,8 @@ test('falls back to an IP-only lookup in the same session when geolocation fails
   assert.equal(status.ip, '192.0.2.1');
   assert.equal(status.countryCode, '');
   assert.equal(status.error, '');
-  assert.deepEqual(urls, ['https://ipwho.is/', 'https://api.ipify.org?format=json']);
-  assert.equal(signals.length, 2);
-  assert.notEqual(signals[0], signals[1]);
+  assert.deepEqual(urls, ['https://ipwho.is/', 'https://api.country.is/?fields=city,asn', 'https://api.ipify.org?format=json']);
+  assert.equal(new Set(signals).size, 3);
 });
 
 test('isolates overlapping downloads from two client instances sharing Downloads', async () => {

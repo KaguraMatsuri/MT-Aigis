@@ -6,6 +6,7 @@ const { EventEmitter } = require('node:events');
 const { isIP } = require('node:net');
 const test = require('node:test');
 const vm = require('node:vm');
+const { DEFAULT_URL } = require('../lib/navigation');
 
 const root = path.join(__dirname, '..');
 const main = fs.readFileSync(path.join(root, 'main.js'), 'utf8');
@@ -86,7 +87,7 @@ function networkHarness(fetch, now = () => performance.now()) {
   const timers = new Set();
   const { targets, timeout } = vm.runInNewContext(
     section(main, 'const NETWORK_REQUEST_TIMEOUT_MS =', 'const ALLOWED_HOST_PARTS =') +
-    '({targets: NETWORK_TARGETS, timeout: NETWORK_REQUEST_TIMEOUT_MS})'
+    '({targets: NETWORK_TARGETS, timeout: NETWORK_REQUEST_TIMEOUT_MS})', { DEFAULT_URL }
   );
   const context = vm.createContext({
     NETWORK_TARGETS: { ...targets, a: { label: 'a', url: 'https://fixture.invalid/a' }, b: { label: 'b', url: 'https://fixture.invalid/b' } },
@@ -143,6 +144,32 @@ test('shares the IP and region lookup triggered by repeated connection-test clic
   assert.equal(calls, 1); assert.equal(h.context.networkStatusTask, null);
 });
 
+test('recovers exit IP and region together when the primary lookup cannot connect', async () => {
+  const addresses = [];
+  const h = networkHarness(async url => {
+    addresses.push(url);
+    if (url === 'https://ipwho.is/') throw new Error('net::ERR_CONNECTION_CLOSED');
+    return { ok: true, json: async () => ({
+      ip: '192.0.2.1', country: 'JP', city: 'Tokyo', asn: { organization: 'Fixture Network' },
+    }) };
+  });
+  const result = await h.context.getNetworkStatus();
+  assert.deepEqual(addresses, ['https://ipwho.is/', 'https://api.country.is/?fields=city,asn']);
+  assert.equal(result.ip, '192.0.2.1');
+  assert.equal(result.countryCode, 'JP');
+  assert.equal(result.city, 'Tokyo');
+  assert.equal(result.provider, 'Fixture Network');
+});
+
+test('probes a small Proton resource instead of requesting a range of its compressed homepage', async () => {
+  const h = networkHarness(async (url, options) => {
+    assert.equal(url, 'https://proton.me/favicon.ico');
+    assert.equal(options.headers.Range, 'bytes=0-0');
+    return { status: 206 };
+  });
+  assert.equal((await h.context.pingTarget('proton')).ok, true);
+});
+
 test('prioritizes the DMM game host and measures the responding attempt', async () => {
   const addresses = [], signals = [];
   let time = 0;
@@ -154,7 +181,7 @@ test('prioritizes the DMM game host and measures the responding attempt', async 
     return { status: 206 };
   }, () => time);
   const result = await h.context.pingTarget('dmm');
-  assert.deepEqual(addresses, ['https://play.games.dmm.com/favicon.ico', 'https://www.dmm.com/favicon.ico']);
+  assert.deepEqual(addresses, [DEFAULT_URL, 'https://www.dmm.com/favicon.ico']);
   assert.equal(signals[0], signals[1]);
   assert.equal(result.ms, 125);
   assert.equal(result.ok, true);

@@ -95,12 +95,12 @@ const THEME_COLORS = {
 };
 const NETWORK_REQUEST_TIMEOUT_MS = 5_000;
 const NETWORK_TARGETS = {
-  proton: { label: 'proton.me', url: 'https://proton.me/' },
+  proton: { label: 'proton.me', url: 'https://proton.me/favicon.ico' },
   google: { label: 'google.com', url: 'https://www.google.com/' },
   dmm: {
     label: 'dmm.com',
     probes: [
-      'https://play.games.dmm.com/favicon.ico',
+      DEFAULT_URL,
       'https://www.dmm.com/favicon.ico',
       'https://accounts.dmm.com/favicon.ico',
     ],
@@ -2290,6 +2290,17 @@ function getNetworkStatus() {
   return networkStatusTask;
 }
 
+async function readNetworkLookup(url) {
+  const response = await fetchThroughGameSession(url, {
+    signal: AbortSignal.timeout(NETWORK_REQUEST_TIMEOUT_MS),
+  });
+  if (!response.ok) {
+    if (response.body) response.body.cancel().catch(() => {});
+    throw new Error('HTTP ' + response.status);
+  }
+  return response.json();
+}
+
 async function readNetworkStatus() {
   const snapshot = {
     ip: '',
@@ -2301,36 +2312,35 @@ async function readNetworkStatus() {
     error: '',
   };
   try {
-    const res = await fetchThroughGameSession('https://ipwho.is/', {
-      signal: AbortSignal.timeout(NETWORK_REQUEST_TIMEOUT_MS),
-    });
-    if (res.ok) {
-      const geo = await res.json();
-      if (geo?.success === true && typeof geo.ip === 'string' && isIP(geo.ip)) {
-        return {
-          ...snapshot,
-          ip: geo.ip,
-          country: geo.country || '',
-          countryCode: geo.country_code || '',
-          city: geo.city || '',
-          provider: geo.connection?.org || geo.connection?.isp || '',
-        };
-      }
-    } else if (res.body) {
-      res.body.cancel().catch(() => {});
+    const geo = await readNetworkLookup('https://ipwho.is/');
+    if (geo?.success === true && isIP(geo.ip)) {
+      snapshot.ip = geo.ip;
+      snapshot.country = geo.country || '';
+      snapshot.countryCode = geo.country_code || '';
+      snapshot.city = geo.city || '';
+      snapshot.provider = geo.connection?.org || geo.connection?.isp || '';
+      if (snapshot.countryCode) return snapshot;
     }
   } catch {}
 
   try {
-    const res = await fetchThroughGameSession('https://api.ipify.org?format=json', {
-      signal: AbortSignal.timeout(NETWORK_REQUEST_TIMEOUT_MS),
-    });
-    if (!res.ok) {
-      if (res.body) res.body.cancel().catch(() => {});
-      throw new Error('HTTP ' + res.status);
+    const geo = await readNetworkLookup('https://api.country.is/?fields=city,asn');
+    if (isIP(geo?.ip) && typeof geo.country === 'string' && /^[A-Z]{2}$/.test(geo.country)) {
+      return {
+        ...snapshot,
+        ip: geo.ip,
+        country: '',
+        countryCode: geo.country,
+        city: geo.city || '',
+        provider: geo.asn?.organization || '',
+      };
     }
-    const data = await res.json();
-    if (typeof data?.ip !== 'string' || !isIP(data.ip)) throw new Error('Invalid IP address response.');
+  } catch {}
+
+  if (snapshot.ip) return snapshot;
+  try {
+    const data = await readNetworkLookup('https://api.ipify.org?format=json');
+    if (!isIP(data?.ip)) throw new Error('Invalid IP address response.');
     snapshot.ip = data.ip;
   } catch (error) {
     snapshot.error = error && error.message ? error.message : String(error);
