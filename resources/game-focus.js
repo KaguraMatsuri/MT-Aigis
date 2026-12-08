@@ -10,6 +10,7 @@
   let gameHeight = 640;
   let userScale = 1;
   let themeColor = '#101011';
+  let appliedThemeColor = null;
   let gameContentReady = false;
   let resizeFrame = null;
   let transitionFrame = null;
@@ -89,8 +90,15 @@
       setStyle(element, 'margin', '0');
       setStyle(element, 'padding', '0');
       setStyle(element, 'overflow', 'hidden');
-      setStyle(element, 'background', themeColor);
     }
+    const root = document.documentElement;
+    if (appliedThemeColor !== themeColor) {
+      const animate = appliedThemeColor !== null && !prefersReducedMotion();
+      setStyle(root, 'transition', animate ? 'background-color 140ms ease-out' : 'none');
+      appliedThemeColor = themeColor;
+    }
+    setStyle(root, 'background', themeColor);
+    setStyle(document.body, 'background', 'transparent');
 
     if (!gameContentReady) {
       setStyle(document.body, 'visibility', 'hidden');
@@ -115,7 +123,7 @@
     while (ancestor) {
       setStyle(ancestor, 'visibility', 'visible');
       if (ancestor !== frame) {
-        setStyle(ancestor, 'background', 'transparent');
+        if (ancestor !== root) setStyle(ancestor, 'background', 'transparent');
         setStyle(ancestor, 'border', '0');
         setStyle(ancestor, 'box-shadow', 'none');
       }
@@ -304,6 +312,7 @@
 
   function restore() {
     viewportTransitionActive = false;
+    appliedThemeColor = null;
     cancelTransitionFrame();
     if (resizeFrame) cancelAnimationFrame(resizeFrame);
     resizeFrame = null;

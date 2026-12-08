@@ -3,8 +3,10 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { EventEmitter } = require('node:events');
+const { isIP } = require('node:net');
 const test = require('node:test');
 const vm = require('node:vm');
+const { DEFAULT_URL } = require('../lib/navigation');
 
 const root = path.join(__dirname, '..');
 const main = fs.readFileSync(path.join(root, 'main.js'), 'utf8');
@@ -81,12 +83,17 @@ test('retries cookie persistence after a failed write and discards a closed-view
   assert.equal(h.saves, 1);
 });
 
-function networkHarness(fetch) {
+function networkHarness(fetch, now = () => performance.now()) {
   const timers = new Set();
+  const { targets, timeout } = vm.runInNewContext(
+    section(main, 'const NETWORK_REQUEST_TIMEOUT_MS =', 'const ALLOWED_HOST_PARTS =') +
+    '({targets: NETWORK_TARGETS, timeout: NETWORK_REQUEST_TIMEOUT_MS})', { DEFAULT_URL }
+  );
   const context = vm.createContext({
-    NETWORK_TARGETS: { a: { label: 'a', url: 'https://fixture.invalid/a' }, b: { label: 'b', url: 'https://fixture.invalid/b' } },
+    NETWORK_TARGETS: { ...targets, a: { label: 'a', url: 'https://fixture.invalid/a' }, b: { label: 'b', url: 'https://fixture.invalid/b' } },
+    NETWORK_REQUEST_TIMEOUT_MS: timeout,
     networkProbeTasks: new Map(), networkStatusTask: null, CHROME_UA: 'fixture',
-    fetchThroughGameSession: fetch, AbortController, AbortSignal, Date,
+    fetchThroughGameSession: fetch, AbortController, AbortSignal, performance: { now }, isIP,
     setTimeout(callback) { timers.add(callback); return callback; }, clearTimeout(timer) { timers.delete(timer); },
   });
   vm.runInContext(section(main, 'function pingTarget(', 'function getPublicClickerState('), context);
@@ -126,12 +133,130 @@ test('shares the IP and region lookup triggered by repeated connection-test clic
   const gate = deferred(); let calls = 0;
   const h = networkHarness(async url => {
     calls++; await gate.promise;
-    return { json: async () => url.includes('ipify') ? { ip: '192.0.2.1' } : { success: true, country_code: 'JP' } };
+    assert.equal(url, 'https://ipwho.is/');
+    return { ok: true, json: async () => ({ success: true, ip: '192.0.2.1', country_code: 'JP', connection: { org: 'Fixture Network' } }) };
   });
   const pending = Array.from({ length: 10 }, () => h.context.getNetworkStatus());
   assert.equal(calls, 1);
-  gate.resolve(); await Promise.all(pending);
-  assert.equal(calls, 2); assert.equal(h.context.networkStatusTask, null);
+  gate.resolve();
+  const results = await Promise.all(pending);
+  assert.ok(results.every(result => result.ip === '192.0.2.1' && result.countryCode === 'JP' && result.provider === 'Fixture Network'));
+  assert.equal(calls, 1); assert.equal(h.context.networkStatusTask, null);
+});
+
+test('recovers exit IP and region together when the primary lookup cannot connect', async () => {
+  const addresses = [];
+  const h = networkHarness(async url => {
+    addresses.push(url);
+    if (url === 'https://ipwho.is/') throw new Error('net::ERR_CONNECTION_CLOSED');
+    return { ok: true, json: async () => ({
+      ip: '192.0.2.1', country: 'JP', city: 'Tokyo', asn: { organization: 'Fixture Network' },
+    }) };
+  });
+  const result = await h.context.getNetworkStatus();
+  assert.deepEqual(addresses, ['https://ipwho.is/', 'https://api.country.is/?fields=city,asn']);
+  assert.equal(result.ip, '192.0.2.1');
+  assert.equal(result.countryCode, 'JP');
+  assert.equal(result.city, 'Tokyo');
+  assert.equal(result.provider, 'Fixture Network');
+});
+
+test('rejects array addresses and keeps a valid backup IP with no recognized country', async () => {
+  const addresses = [];
+  const h = networkHarness(async url => {
+    addresses.push(url);
+    return { ok: true, json: async () => url === 'https://ipwho.is/'
+      ? { success: true, ip: ['192.0.2.1'], country_code: 'JP' }
+      : { ip: '198.51.100.2', country: 'T1' } };
+  });
+  const result = await h.context.getNetworkStatus();
+  assert.deepEqual(addresses, ['https://ipwho.is/', 'https://api.country.is/?fields=city,asn']);
+  assert.equal(result.ip, '198.51.100.2');
+  assert.equal(result.countryCode, '');
+  assert.equal(result.error, '');
+});
+
+test('shares the region deadline across both providers and reserves time for IP-only fallback', async () => {
+  const deadlines = [], requests = [];
+  const first = deferred(), second = deferred();
+  const h = networkHarness((url, { signal }) => {
+    requests.push({ url, signal });
+    if (requests.length === 3) return Promise.resolve({ ok: true, json: async () => ({ ip: '192.0.2.1' }) });
+    const waiting = requests.length === 1 ? first : second;
+    signal.addEventListener('abort', () => waiting.reject(signal.reason), { once: true });
+    return waiting.promise;
+  });
+  h.context.AbortSignal = { any: AbortSignal.any, timeout(delay) {
+    const controller = new AbortController();
+    deadlines.push({ controller, delay });
+    return controller.signal;
+  } };
+  const pending = h.context.getNetworkStatus();
+  assert.deepEqual(deadlines.map(item => item.delay), [5000, 3000]);
+  deadlines[1].controller.abort();
+  await turn();
+  assert.equal(requests[1].signal, deadlines[0].controller.signal);
+  deadlines[0].controller.abort();
+  assert.equal((await pending).ip, '192.0.2.1');
+  assert.deepEqual(deadlines.map(item => item.delay), [5000, 3000, 5000]);
+  assert.equal(requests[2].url, 'https://api.ipify.org?format=json');
+  assert.equal(requests[2].signal, deadlines[2].controller.signal);
+});
+
+test('probes a small Proton resource instead of requesting a range of its compressed homepage', async () => {
+  const h = networkHarness(async (url, options) => {
+    assert.equal(url, 'https://proton.me/favicon.ico');
+    assert.equal(options.headers.Range, 'bytes=0-0');
+    return { status: 206 };
+  });
+  assert.equal((await h.context.pingTarget('proton')).ok, true);
+});
+
+test('prioritizes the DMM game host and measures the responding attempt', async () => {
+  const addresses = [], signals = [];
+  let time = 0;
+  const h = networkHarness(async (url, { signal }) => {
+    addresses.push(url); signals.push(signal);
+    if (addresses.length === 1) { time += 2000; throw new Error('first attempt failed'); }
+    assert.equal(h.timers.size, 1);
+    time += 125;
+    return { status: 206 };
+  }, () => time);
+  const result = await h.context.pingTarget('dmm');
+  assert.deepEqual(addresses, [DEFAULT_URL, 'https://accounts.dmm.com/favicon.ico']);
+  assert.equal(signals[0], signals[1]);
+  assert.equal(result.ms, 125);
+  assert.equal(result.ok, true);
+});
+
+test('keeps HTTP errors visible and stops all fallback attempts at the target timeout', async () => {
+  for (const status of [403, 503]) {
+    const addresses = [];
+    const h = networkHarness(async url => { addresses.push(url); return { status }; });
+    const result = await h.context.pingTarget('dmm');
+    assert.equal(result.ok, false);
+    assert.equal(result.status, status);
+    assert.equal(addresses.length, 1);
+  }
+  let elapsed = 0, calls = 0;
+  const h = networkHarness(async (_url, { signal }) => {
+    calls++;
+    return new Promise((_resolve, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }));
+  }, () => elapsed);
+  h.context.setTimeout = (abort, delay) => {
+    assert.equal(delay, 5000);
+    h.timers.add(abort);
+    return abort;
+  };
+  const pending = h.context.pingTarget('dmm');
+  elapsed = 5000;
+  [...h.timers][0]();
+  const result = await pending;
+  assert.equal(result.ok, false);
+  assert.equal(result.timedOut, true);
+  assert.equal(result.ms, 5000);
+  assert.equal(calls, 1);
+  assert.equal(h.timers.size, 0);
 });
 
 function uiHarness() {
@@ -141,7 +266,7 @@ function uiHarness() {
       const classes = new Set(id === 'page-game' ? ['active'] : []);
       let text = '';
       nodes.set(id, {
-        id, writes: 0, disabled: false,
+        id, writes: 0, disabled: false, dataset: {},
         get textContent() { return text; }, set textContent(value) { text = value; this.writes++; },
         classList: { contains: k => classes.has(k), remove: k => classes.delete(k),
           toggle(k, value) { if (value) classes.add(k); else classes.delete(k); } },
@@ -153,7 +278,7 @@ function uiHarness() {
   const document = { visibilityState: 'visible', body: node('body'),
     querySelectorAll(selector) { return selector === '.page' ? ['game', 'vault', 'settings'].map(p => node('page-' + p)) : []; } };
   const context = vm.createContext({
-    document, byId: node, sidebarScrolling: false, pingTasks: {}, networkStatusTask: null,
+    document, byId: node, sidebarScrolling: false, pingTasks: {}, networkStatus: null, networkStatusTask: null,
     pingFields: { a: node('ping-a'), b: node('ping-b'), c: node('ping-c'), d: node('ping-d') },
     t: key => key, errorText: error => error.message, formatBytes: String,
     applyCustomUrlState() {}, updateScrollControl() {}, refreshVault() {}, setRuntime() {},
@@ -222,6 +347,41 @@ test('coalesces repeated UI probe clicks before IPC and allows retries after rej
   gate.reject(new Error('fixture network failure')); await Promise.all(pending);
   assert.equal(Object.keys(h.context.pingTasks).length, 0); assert.equal(h.context.networkStatusTask, null);
   await h.context.runPing('a'); assert.equal(h.calls.filter(c => c === 'network:ping').length, 5);
+});
+
+test('shows a localized network failure and recovers the displayed IP on retry', async () => {
+  const h = uiHarness();
+  const feedback = [];
+  h.context.setRuntime = (message, failed) => feedback.push([message, failed]);
+  h.context.api.invoke = async () => ({ ip: '', error: 'net::ERR_TUNNEL_CONNECTION_FAILED' });
+  await h.context.refreshNetworkStatus(true);
+  assert.equal(h.node('network-ip').textContent, 'networkFailed');
+  assert.equal(h.node('network-region').textContent, 'unknownRegion');
+  assert.deepEqual(feedback.at(-1), ['networkFailed', true]);
+
+  h.context.api.invoke = async () => ({ ip: '2001:db8::42' });
+  await h.context.refreshNetworkStatus(true);
+  assert.equal(h.node('network-ip').textContent, '2001:db8::42');
+  assert.equal(h.node('network-region').textContent, 'unknownRegion');
+  assert.deepEqual(feedback.at(-1), ['networkRefreshed', false]);
+});
+
+test('distinguishes HTTP failures, localized timeouts and successful retests', async () => {
+  const h = uiHarness();
+  const field = h.node('ping-a');
+  for (const [response, label, style] of [
+    [{ ok: false, status: 403, ms: 126 }, 'HTTP 403', 'failed'],
+    [{ ok: false, status: 503, ms: 143 }, 'HTTP 503', 'failed'],
+    [{ ok: false, timedOut: true, status: 0 }, 'pingTimeout', 'failed'],
+    [{ ok: false, status: 0 }, 'pingFailed', 'failed'],
+    [{ ok: true, status: 206, ms: 85 }, '85 ms', 'ok'],
+  ]) {
+    h.context.api.invoke = async () => response;
+    await h.context.runPing('a');
+    assert.equal(field.textContent, label);
+    assert.equal(field.className, 'ping-value ' + style);
+    assert.equal(field.dataset.i18n, label.startsWith('ping') ? label : undefined);
+  }
 });
 
 function logHarness(options = {}) {

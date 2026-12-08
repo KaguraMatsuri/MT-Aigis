@@ -200,18 +200,30 @@
               <option value="ja">日本語</option>
             </select>
           </div>
+          <div class="settings-row appearance-row">
+            <label for="color-mode-select" data-i18n="colorMode">颜色模式</label>
+            <select id="color-mode-select" disabled>
+              <option value="system" data-i18n="colorModeSystem">跟随系统</option>
+              <option value="light" data-i18n="colorModeLight">浅色</option>
+              <option value="dark" data-i18n="colorModeDark">深色</option>
+            </select>
+          </div>
+          <div class="settings-row appearance-row">
+            <label for="dark-fullscreen-toggle" data-i18n="darkFullscreen">暗色全屏幕</label>
+            <input id="dark-fullscreen-toggle" type="checkbox" role="switch" checked disabled>
+          </div>
         </section>
 
         <section class="card">
           <div class="settings-row">
-            <label id="clicker-setting-label" for="clicker-enabled" aria-label="跳过剧情[B]"><span data-i18n="clickerLabel">跳过剧情</span><span class="clicker-shortcut"><span class="keyboard-icon" aria-hidden="true"></span><span id="clicker-setting-key">B</span></span></label>
+            <label id="clicker-setting-label" for="clicker-enabled" aria-label="跳过剧情[B]"><span data-i18n="clickerLabel">跳过剧情</span><kbd id="clicker-setting-key" class="clicker-keycap" aria-hidden="true">B</kbd></label>
             <input id="clicker-enabled" type="checkbox" checked>
           </div>
           <div class="scroll-control clicker-cps-control">
             <div><label for="clicker-cps">CPS</label><output id="clicker-cps-value" for="clicker-cps">10</output></div>
             <input id="clicker-cps" type="range" min="1" max="10" step="1" value="10">
             <label for="clicker-key" data-i18n="clickerBinding">绑定的按键</label>
-            <span class="clicker-key-control"><span class="keyboard-icon" aria-hidden="true"></span><input id="clicker-key" type="text" value="B" readonly autocomplete="off" spellcheck="false"></span>
+            <span class="clicker-key-control"><kbd id="clicker-input-key" class="clicker-keycap" aria-hidden="true">B</kbd><input id="clicker-key" type="text" value="B" readonly autocomplete="off" spellcheck="false"></span>
           </div>
         </section>
 
@@ -257,17 +269,12 @@
 
         <form id="proxy-settings" class="card" aria-labelledby="proxy-settings-title">
           <h2 id="proxy-settings-title" data-i18n="proxyTitle">自定义代理</h2>
-          <details id="proxy-scheme-picker">
-            <summary id="proxy-scheme-summary" class="control" aria-labelledby="proxy-settings-title proxy-scheme-current" aria-disabled="true">
-              <span id="proxy-scheme-current" data-i18n="proxyDefault">默认</span>
-            </summary>
-            <div class="proxy-scheme-options">
-              <button type="button" class="control" data-proxy-scheme="system" data-i18n="proxyDefault">默认</button>
-              <button type="button" class="control" data-proxy-scheme="http">HTTP</button>
-              <button type="button" class="control" data-proxy-scheme="https">HTTPS</button>
-              <button type="button" class="control" data-proxy-scheme="socks5">SOCKS5</button>
-            </div>
-          </details>
+          <select id="proxy-scheme-picker" aria-labelledby="proxy-settings-title" disabled>
+            <option value="system" data-i18n="proxyDefault">默认</option>
+            <option value="http">HTTP</option>
+            <option value="https">HTTPS</option>
+            <option value="socks5">SOCKS5</option>
+          </select>
           <fieldset id="proxy-endpoint-fields" class="hidden" disabled>
             <label for="proxy-host">
               <span data-i18n="proxyHost">域名或 IP</span>
@@ -302,7 +309,7 @@
         <section class="card about-card">
           <p class="card-kicker" data-i18n="aboutKicker">关于</p>
           <h2>MT-Aigis</h2>
-          <p><span data-i18n="version">版本</span>: <strong id="about-version">1.5.1</strong></p>
+          <p><span data-i18n="version">版本</span>: <strong id="about-version">1.6.0</strong></p>
           <p><span data-i18n="author">作者</span>: <strong id="about-author">No.zomu (KaguraMatsuri)</strong></p>
           <button class="copy-line" data-copy="SeaRoach@proton.me">
             <span data-i18n="contact">联系方式</span>
@@ -324,7 +331,7 @@
     <button id="btn-mute" class="mute-toggle" title="静音游戏" aria-label="静音游戏">
       <span id="mute-label" data-i18n="unmuted">静音游戏</span>
     </button>
-    <button id="btn-story-skip" class="mute-toggle" type="button" title="跳过剧情[B]" aria-label="跳过剧情[B]" aria-keyshortcuts="B" hidden disabled><span data-i18n="clickerLabel">跳过剧情</span><span class="clicker-shortcut"><span class="keyboard-icon" aria-hidden="true"></span><span id="story-skip-key">B</span></span></button>
+    <button id="btn-story-skip" class="mute-toggle" type="button" title="跳过剧情[B]" aria-label="跳过剧情[B]" aria-keyshortcuts="B" hidden disabled><span data-i18n="clickerLabel">跳过剧情</span><kbd id="story-skip-key" class="clicker-keycap" aria-hidden="true">B</kbd></button>
     <div class="volume-control">
       <label for="game-volume" data-i18n="volume">音量</label>
       <input id="game-volume" type="range" min="0" max="100" step="1" value="100">
@@ -351,15 +358,17 @@
     <div class="update-dialog-head">
       <span class="update-dialog-mark" aria-hidden="true">↑</span>
       <div>
-        <p class="update-dialog-kicker" data-i18n="nextUpdate">下个版本</p>
+        <p id="update-dialog-kicker" class="update-dialog-kicker" data-i18n="nextUpdate">下个版本</p>
         <h2 id="update-dialog-title">MT-Aigis</h2>
       </div>
       <span id="update-dialog-version" class="update-version">Seed</span>
     </div>
     <div id="update-dialog-notes" class="update-notes"></div>
+    <progress id="update-dialog-progress" class="update-progress-bar" max="100" aria-labelledby="update-dialog-title" hidden></progress>
     <div class="update-dialog-actions">
       <button id="btn-update-later" class="control" type="button" data-i18n="updateLater">稍后</button>
       <button id="btn-update-download" class="control primary" type="button" data-i18n="downloadUpdate">下载更新</button>
+      <button id="btn-update-progress-close" class="control" type="button" hidden></button>
     </div>
   </dialog>
 

@@ -14,6 +14,7 @@ const crypto = require('crypto');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const { isIP } = require('node:net');
 const { Readable } = require('node:stream');
 const { pipeline } = require('node:stream/promises');
 const { pathToFileURL } = require('node:url');
@@ -74,7 +75,7 @@ const GAME_URL = DEFAULT_URL;
 const ZOOM_STEP = 0.1;
 const ZOOM_MIN = 0.7;
 const ZOOM_MAX = 2.5;
-const APP_DISPLAY_VERSION = '1.5.1';
+const APP_DISPLAY_VERSION = '1.6.0';
 const AUTHOR_NAME = 'No.zomu (KaguraMatsuri)';
 const CONTACT_EMAIL = 'SeaRoach@proton.me';
 const QQ_GROUP = '1283962190';
@@ -92,14 +93,14 @@ const THEME_COLORS = {
   ringDark: 'rgba(255,255,255,0.16)',
   ringLight: 'rgba(60,60,67,0.20)',
 };
+const NETWORK_REQUEST_TIMEOUT_MS = 5_000;
 const NETWORK_TARGETS = {
-  proton: { label: 'proton.me', url: 'https://proton.me/' },
+  proton: { label: 'proton.me', url: 'https://proton.me/favicon.ico' },
   google: { label: 'google.com', url: 'https://www.google.com/' },
   dmm: {
     label: 'dmm.com',
     probes: [
-      'https://www.dmm.com/favicon.ico',
-      'https://play.games.dmm.com/favicon.ico',
+      DEFAULT_URL,
       'https://accounts.dmm.com/favicon.ico',
     ],
   },
@@ -147,7 +148,16 @@ const APP_TEXT = {
     clickerWarning: '剧情跳过功能实现方式为在游戏中进行的随机散布自动点击, 可能会有一定的风险, 请谨慎考虑后使用. 此功能可在设置页彻底关闭.',
     updateChecking: '检查中',
     updateAvailable: '发现新版本 {version}',
+    updatePreparing: '正在连接下载服务器',
     updateDownloadingPercent: '正在下载 {percent}%...',
+    updateVerifying: '正在校验安装包',
+    updateProgressTitle: '更新进度',
+    updatePreviewTitle: '更新进度预览',
+    updatePreviewOffer: 'MT-Aigis {version} 更新预览',
+    updatePreviewNotes: '这是模拟更新。选择「下载更新」可查看进度弹窗，不会下载或安装任何文件。',
+    updatePreviewFinished: '预览完成',
+    updateProgressHide: '隐藏进度',
+    updateProgressClose: '关闭',
     updateCurrent: '未检测到更新',
     updateDeferred: '已暂缓本次更新',
     updateOpening: '正在打开安装器',
@@ -175,7 +185,16 @@ const APP_TEXT = {
     clickerWarning: '劇情跳過功能透過在遊戲中隨機分布的自動點擊實現, 可能有一定風險, 請審慎考慮後使用. 可在設定頁完全關閉此功能.',
     updateChecking: '檢查中',
     updateAvailable: '發現新版本 {version}',
+    updatePreparing: '正在連線至下載伺服器',
     updateDownloadingPercent: '正在下載 {percent}%...',
+    updateVerifying: '正在驗證安裝套件',
+    updateProgressTitle: '更新進度',
+    updatePreviewTitle: '更新進度預覽',
+    updatePreviewOffer: 'MT-Aigis {version} 更新預覽',
+    updatePreviewNotes: '這是模擬更新。選擇「下載更新」可查看進度彈窗，不會下載或安裝任何檔案。',
+    updatePreviewFinished: '預覽完成',
+    updateProgressHide: '隱藏進度',
+    updateProgressClose: '關閉',
     updateCurrent: '未偵測到更新',
     updateDeferred: '已暫緩本次更新',
     updateOpening: '正在開啟安裝程式',
@@ -203,7 +222,16 @@ const APP_TEXT = {
     clickerWarning: 'Story skipping automatically clicks at random positions in the game. This may carry some risk, so consider it carefully before using it. You can turn this feature off completely in Settings.',
     updateChecking: 'Checking',
     updateAvailable: 'Version {version} is available',
+    updatePreparing: 'Connecting to the download server',
     updateDownloadingPercent: 'Downloading {percent}%...',
+    updateVerifying: 'Verifying the installer',
+    updateProgressTitle: 'Update progress',
+    updatePreviewTitle: 'Update progress preview',
+    updatePreviewOffer: 'MT-Aigis {version} update preview',
+    updatePreviewNotes: 'This is a simulated update. Choose Download Update to preview the progress dialog. No files will be downloaded or installed.',
+    updatePreviewFinished: 'Preview complete',
+    updateProgressHide: 'Hide progress',
+    updateProgressClose: 'Close',
     updateCurrent: 'No update found',
     updateDeferred: 'Update postponed for this launch',
     updateOpening: 'Opening installer',
@@ -231,7 +259,16 @@ const APP_TEXT = {
     clickerWarning: 'ストーリースキップ機能は、ゲーム内のランダムな位置を自動でクリックします。利用にはリスクが伴う場合があるため、慎重に検討してから使用してください。設定から完全に無効化できます。',
     updateChecking: '確認中',
     updateAvailable: '新しいバージョン {version} があります',
+    updatePreparing: 'ダウンロードサーバーに接続しています',
     updateDownloadingPercent: 'ダウンロード中 {percent}%...',
+    updateVerifying: 'インストーラを検証しています',
+    updateProgressTitle: 'アップデートの進行状況',
+    updatePreviewTitle: 'アップデート進行状況のプレビュー',
+    updatePreviewOffer: 'MT-Aigis {version} アップデートのプレビュー',
+    updatePreviewNotes: 'これはアップデートのプレビューです。ダウンロードを選ぶと進行状況を確認できます。ファイルのダウンロードやインストールは行いません。',
+    updatePreviewFinished: 'プレビュー完了',
+    updateProgressHide: '進行状況を非表示',
+    updateProgressClose: '閉じる',
     updateCurrent: '更新はありません',
     updateDeferred: '今回の更新を延期しました',
     updateOpening: 'インストーラを開いています',
@@ -340,6 +377,7 @@ let updateState = {
 let updateMessage = null;
 let updateDownloadTask = null;
 let updatePrompt = null;
+let updateProgressFallback = false;
 let telemetryStartFallbackTimer = null;
 const telemetryConsentWaiters = new Set();
 let gameNewsCache = { items: [], fetchedAt: 0 };
@@ -487,6 +525,13 @@ function updateNativeAppearance() {
   }
 }
 
+function applyPreferredAppearance() {
+  const view = currentConfig.view;
+  const fullscreen = mainWindow && !mainWindow.isDestroyed() && mainWindow.isFullScreen();
+  const source = view.darkFullscreen && fullscreen ? 'dark' : view.themeSource;
+  if (nativeTheme.themeSource !== source) nativeTheme.themeSource = source;
+}
+
 function configureAboutPanel() {
   if (process.platform !== 'darwin') return;
   const lang = effectiveLanguage();
@@ -582,11 +627,91 @@ function setUpdateState(status, messageKey, extra = {}, values = {}) {
     ...updateState,
     status,
     message,
+    percent: status === 'downloading' ? values.percent : null,
     error: status === 'error' ? message : '',
     ...extra,
   };
   sendToRenderer('update:state', updateState);
+  if (overlayState?.kind === 'app-update-progress') {
+    const progress = updateProgressOverlayState();
+    if (!progress) closeOverlay();
+    else if (!updateOverlay(progress)) recoverUpdateProgress(overlayView);
+  } else if (updateProgressFallback) {
+    const progress = updateProgressOverlayState();
+    if (progress) sendToRenderer('update:progress', progress);
+    else closeUpdateProgressFallback();
+  }
   debugLog('update-state', updateState);
+}
+
+function updateProgressOverlayState() {
+  const { status, message, version, percent, preview } = updateState;
+  const finished = status === 'opened' || status === 'preview-complete';
+  const ending = status === 'opening' || finished;
+  const failed = status === 'error';
+  if (!ending && !failed && !['preparing', 'downloading', 'verifying'].includes(status)) return null;
+  const progress = ending ? 100 : percent ?? null;
+  return {
+    kind: 'app-update-progress',
+    language: effectiveLanguage(),
+    title: appText(preview ? 'updatePreviewTitle' : 'updateProgressTitle'),
+    date: version ? `v${version}` : '',
+    body: message,
+    closeLabel: appText(failed || finished ? 'updateProgressClose' : 'updateProgressHide'),
+    progress: failed ? undefined : progress,
+  };
+}
+
+function showUpdateProgress() {
+  const owner = mainWindow;
+  const initialState = updateState;
+  const reportError = (error) => debugLog('update-overlay-error', error && error.message ? error.message : String(error));
+  showOverlay(updateProgressOverlayState()).catch((error) => {
+    reportError(error);
+    return false;
+  }).then((opened) => {
+    if (!owner || mainWindow !== owner || owner.isDestroyed()) return;
+    const progress = updateProgressOverlayState();
+    if (opened) {
+      if (overlayState?.kind !== 'app-update-progress' || updateState === initialState) return;
+      if (!progress) closeOverlay();
+      else if (!updateOverlay(progress)) recoverUpdateProgress(overlayView);
+    } else if (!miniWindowMode) {
+      showUpdateProgressFallback(progress);
+    }
+  }).catch(reportError);
+}
+
+function showUpdateProgressFallback(progress) {
+  if (!progress) return;
+  updateProgressFallback = true;
+  gameViewFallbackHidden = true;
+  syncGameViewVisibility();
+  sendToRenderer('update:progress', progress);
+}
+
+function recoverUpdateProgress(view) {
+  if (view !== overlayView || !mainWindow || mainWindow.isDestroyed()) return;
+  const wasShowingProgress = overlayState?.kind === 'app-update-progress';
+  if (overlayState && !wasShowingProgress) return;
+  overlayState = null;
+  overlayView = null;
+  overlayReady = null;
+  if (view) {
+    const contents = view.webContents;
+    mainWindow.contentView.removeChildView(view);
+    if (contents && !contents.isDestroyed()) contents.close();
+  }
+  if (wasShowingProgress) showUpdateProgressFallback(updateProgressOverlayState());
+}
+
+function closeUpdateProgressFallback() {
+  if (!updateProgressFallback) return false;
+  updateProgressFallback = false;
+  sendToRenderer('update:progress', null);
+  gameViewFallbackHidden = false;
+  syncGameViewVisibility();
+  return true;
 }
 
 function updateErrorMessageKey(error, phase = 'checking') {
@@ -757,7 +882,12 @@ async function showUpdateNotification(release) {
   });
 }
 
+function isUpdateProgressPreview() {
+  return !app.isPackaged && app.commandLine?.hasSwitch('preview-update-progress');
+}
+
 async function showSeedUpdateNotification() {
+  if (isUpdateProgressPreview()) return showUpdateProgressPreview();
   try {
     await readLatestGithubRelease();
   } catch (error) {
@@ -773,6 +903,35 @@ async function showSeedUpdateNotification() {
     version: seed.version,
     release: seed,
   });
+  return updateState;
+}
+
+async function showUpdateProgressPreview() {
+  const wait = (duration) => new Promise((resolve) => setTimeout(resolve, duration));
+  await wait(450);
+  const [major, minor, patch] = appVersionValue().split('.');
+  const version = `${major}.${minor}.${Number(patch) + 1}`;
+  const release = {
+    version,
+    displayVersion: `v${version}`,
+    title: appText('updatePreviewOffer', { version }),
+    notes: appText('updatePreviewNotes'),
+  };
+  setUpdateState('available', 'updateAvailable', { version, release, preview: true }, { version: release.displayVersion });
+  if (await showUpdateNotification(release) !== 'install') {
+    setUpdateState('deferred', 'updateDeferred');
+    return updateState;
+  }
+  setUpdateState('preparing', 'updatePreparing');
+  showUpdateProgress();
+  await wait(850);
+  for (let percent = 0; percent < 100; percent += 5) {
+    setUpdateState('downloading', 'updateDownloadingPercent', {}, { percent });
+    await wait(750);
+  }
+  setUpdateState('verifying', 'updateVerifying');
+  await wait(1250);
+  setUpdateState('preview-complete', 'updatePreviewFinished');
   return updateState;
 }
 
@@ -795,7 +954,6 @@ async function downloadUpdateDmg(manifest) {
     const response = await fetchBinary(dmg.downloadUrl, controller.signal);
     clearTimeout(timeout);
     timeout = setTimeout(() => controller.abort(), 30000);
-    const total = Number.parseInt(response.headers.get('content-length') || '', 10) || dmg.size;
     let received = 0;
     let lastPercent = -1;
     let lastProgressAt = 0;
@@ -808,7 +966,7 @@ async function downloadUpdateDmg(manifest) {
           timeout = setTimeout(() => controller.abort(), 30000);
           received += chunk.length;
           if (received > dmg.size) throw new Error('update size mismatch');
-          const percent = total > 0 ? Math.min(99, Math.round((received / total) * 100)) : 0;
+          const percent = Math.min(99, Math.floor((received / dmg.size) * 100));
           const now = Date.now();
           if (percent !== lastPercent && (lastPercent < 0 || now - lastProgressAt >= 100)) {
             setUpdateState('downloading', 'updateDownloadingPercent', { version }, { percent });
@@ -825,6 +983,7 @@ async function downloadUpdateDmg(manifest) {
     timeout = null;
     const stat = fs.lstatSync(tempPath);
     if (!stat.isFile() || stat.size !== dmg.size || received !== dmg.size) throw new Error('update size mismatch');
+    setUpdateState('verifying', 'updateVerifying');
     const digest = crypto.createHash('sha512');
     verificationStream = fs.createReadStream(tempPath);
     for await (const chunk of verificationStream) digest.update(chunk);
@@ -832,7 +991,6 @@ async function downloadUpdateDmg(manifest) {
       throw new Error('update checksum mismatch');
     }
     fs.renameSync(tempPath, finalPath);
-    setUpdateState('downloading', 'updateDownloadingPercent', { version }, { percent: 100 });
     return finalPath;
   } catch (error) {
     controller.abort();
@@ -863,7 +1021,7 @@ function setupAutoUpdater() {
 
 function checkForUpdates() {
   if (updateDownloadTask) return updateDownloadTask;
-  setUpdateState('checking', 'updateChecking', { version: '', release: null });
+  setUpdateState('checking', 'updateChecking', { version: '', release: null, preview: false });
   if (!app.isPackaged) {
     updateDownloadTask = showSeedUpdateNotification()
       .finally(() => {
@@ -893,6 +1051,8 @@ function checkForUpdates() {
       }, { version: release.displayVersion });
       const action = await showUpdateNotification(release);
       if (action === 'install') {
+        setUpdateState('preparing', 'updatePreparing');
+        showUpdateProgress();
         return downloadUpdateDmg(manifest).then(openInstallerAndQuit);
       }
       setUpdateState('deferred', 'updateDeferred', {
@@ -955,6 +1115,7 @@ function createWindow() {
     mainWindow.focus();
     return;
   }
+  applyPreferredAppearance();
   resetGameContent();
   gameViewLoadingMasked = isGameUrl(getHomeUrl());
   gameViewFallbackHidden = normalizeTelemetryConsent(currentConfig.telemetry.consent) === null;
@@ -990,7 +1151,10 @@ function createWindow() {
     mainWindow.show();
     mainWindow.focus();
   });
+  mainWindow.on('resize', applyPreferredAppearance);
   mainWindow.on('resize', updateLayout);
+  mainWindow.on('enter-full-screen', applyPreferredAppearance);
+  mainWindow.on('leave-full-screen', applyPreferredAppearance);
   mainWindow.on('blur', () => stopGameClicker(true));
   mainWindow.on('focus', () => {
     if (miniWindowMode && overlayState) overlayView?.webContents.focus();
@@ -1040,6 +1204,7 @@ function createWindow() {
       updatePrompt.resolve('later');
       updatePrompt = null;
     }
+    updateProgressFallback = false;
     if (gameView && !gameView.webContents.isDestroyed()) {
       gameView.webContents.close();
     }
@@ -1051,6 +1216,7 @@ function createWindow() {
     overlayView = null;
     overlayReady = null;
     overlayState = null;
+    applyPreferredAppearance();
   });
 
   createGameView();
@@ -1508,6 +1674,8 @@ function normalizeConfig(rawConfig) {
       zoomFactor: normalizeZoomFactor(source.view && source.view.zoomFactor),
       scrollLevel: normalizeScrollLevel(source.view && source.view.scrollLevel),
       language: normalizeLanguage(source.view && source.view.language),
+      themeSource: normalizeThemeSource(source.view?.themeSource),
+      darkFullscreen: source.view?.darkFullscreen !== false,
       customUrl: normalizeCustomUrl(source.view && source.view.customUrl) || '',
       alwaysOnTop: !!(source.view && source.view.alwaysOnTop),
       audioVolume: normalizeAudioVolume(source.view && source.view.audioVolume),
@@ -1540,6 +1708,10 @@ function normalizeConfig(rawConfig) {
 
 function isClickerKeyCode(code) {
   return typeof code === 'string' && /^(?:Key[A-Z]|Digit[0-9]|F(?:[1-9]|1[0-2]))$/.test(code);
+}
+
+function normalizeThemeSource(value) {
+  return value === 'light' || value === 'dark' ? value : 'system';
 }
 
 function normalizeAudioVolume(value) {
@@ -1587,7 +1759,7 @@ function effectiveLanguage() {
 function normalizeOverlayState(payload, previous) {
   const source = payload || {};
   const kind = source.kind || (previous && previous.kind) || '';
-  if (!['game-news', 'app-update', 'clicker-consent'].includes(kind)) return null;
+  if (!['game-news', 'app-update', 'app-update-progress', 'clicker-consent'].includes(kind)) return null;
   const base = previous && previous.kind === kind ? previous : {};
   const text = (key, limit) => String(
     Object.prototype.hasOwnProperty.call(source, key) ? source[key] : base[key] || ''
@@ -1601,10 +1773,15 @@ function normalizeOverlayState(payload, previous) {
     body: text('body', 12000),
     closeLabel: text('closeLabel', 80),
     visitLabel: text('visitLabel', 80),
+    progress: kind === 'app-update-progress' ? source.progress : undefined,
     url: kind === 'game-news' ? trustedGameNewsUrl(
       Object.prototype.hasOwnProperty.call(source, 'url') ? source.url : base.url
     ) : '',
   };
+}
+
+function isUpdateOverlay(kind) {
+  return kind === 'app-update' || kind === 'app-update-progress';
 }
 
 function applyOverlayBounds() {
@@ -1632,9 +1809,13 @@ function ensureOverlayView() {
   mainWindow.contentView.addChildView(overlayView);
   applyOverlayBounds();
   overlayView.setVisible(false);
-  overlayView.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-  overlayView.webContents.on('will-navigate', (event) => event.preventDefault());
-  overlayReady = overlayView.webContents
+  const view = overlayView;
+  const contents = view.webContents;
+  contents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  contents.on('will-navigate', (event) => event.preventDefault());
+  contents.on('render-process-gone', () => recoverUpdateProgress(view));
+  contents.once('destroyed', () => recoverUpdateProgress(view));
+  overlayReady = contents
     .loadFile(path.join(__dirname, 'ui', 'native-overlay.html'))
     .then(() => true)
     .catch((error) => {
@@ -1648,23 +1829,25 @@ async function showOverlay(payload, signal) {
   if (!mainWindow || mainWindow.isDestroyed() || signal?.aborted) return false;
   const nextState = normalizeOverlayState(payload, null);
   if (!nextState) return false;
-  if (nextState.kind !== 'app-update' &&
-    (overlayState?.kind === 'app-update' || (gameViewFallbackHidden && updatePrompt))) return false;
+  const blockedByUpdate = () => !isUpdateOverlay(nextState.kind) &&
+    (isUpdateOverlay(overlayState?.kind) || updateProgressFallback || (gameViewFallbackHidden && updatePrompt));
+  if (blockedByUpdate()) return false;
   if (nextState.kind !== 'clicker-consent' && clickerWarningAbort) clickerWarningAbort.abort();
   stopGameClicker();
-  const ready = await ensureOverlayView();
-  if (!ready || !mainWindow || mainWindow.isDestroyed() ||
-    !overlayView || overlayView.webContents.isDestroyed() || signal?.aborted) return false;
-  if (nextState.kind !== 'app-update' &&
-    (overlayState?.kind === 'app-update' || (gameViewFallbackHidden && updatePrompt))) return false;
+  const owner = mainWindow;
+  const ready = ensureOverlayView();
+  const view = overlayView;
+  if (!(await ready) || mainWindow !== owner || owner.isDestroyed() ||
+    !view || view !== overlayView || view.webContents.isDestroyed() || signal?.aborted) return false;
+  if (blockedByUpdate()) return false;
   if (overlayState && overlayState.kind !== nextState.kind) {
     sendToRenderer('native-overlay:closed', { kind: overlayState.kind });
   }
   overlayState = nextState;
   applyOverlayBounds();
-  overlayView.setVisible(true);
-  overlayView.webContents.send('native-overlay:state', overlayState);
-  if (!miniWindowMode || mainWindow.isFocused()) overlayView.webContents.focus();
+  view.setVisible(true);
+  view.webContents.send('native-overlay:state', overlayState);
+  if (!miniWindowMode || owner.isFocused()) view.webContents.focus();
   await syncGameClicker();
   return true;
 }
@@ -1682,8 +1865,8 @@ function closeOverlay() {
   if (!mainWindow || mainWindow.isDestroyed() || !overlayView) return false;
   const kind = overlayState && overlayState.kind;
   if (kind === 'app-update' && updatePrompt) return resolveUpdatePrompt('later');
-  overlayView.setVisible(false);
   overlayState = null;
+  overlayView.setVisible(false);
   sendToRenderer('native-overlay:closed', { kind });
   if (!miniWindowMode) mainWindow.webContents.focus();
   else if (mainWindow.isFocused()) gameView?.webContents.focus();
@@ -2221,47 +2404,70 @@ function pingTarget(targetKey) {
 async function probeTarget(targetKey) {
   const target = NETWORK_TARGETS[targetKey];
   if (!target) return { ok: false, error: 'Unknown target.' };
-  const started = Date.now();
+  const started = performance.now();
   const probes = target.probes || [target.url];
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), NETWORK_REQUEST_TIMEOUT_MS);
   let lastError = '';
-  for (const probe of probes) {
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 8000);
-    try {
-      const response = await fetchThroughGameSession(probe, {
-        method: 'GET',
-        signal: controller.signal,
-        headers: { Range: 'bytes=0-0' },
-      });
-      const elapsed = Date.now() - started;
-      if (response.body) await response.body.cancel().catch(() => {});
-      return {
-        ok: response.status > 0 && response.status < 600,
-        label: target.label,
-        ms: elapsed,
-        status: response.status,
-        error: '',
-      };
-    } catch (error) {
-      lastError = error && error.message ? error.message : String(error);
-    } finally {
-      controller.abort();
-      clearTimeout(timeout);
+  try {
+    for (const probe of probes) {
+      if (controller.signal.aborted) break;
+      const attemptStarted = performance.now();
+      try {
+        const response = await fetchThroughGameSession(probe, {
+          method: 'GET',
+          signal: controller.signal,
+          headers: { Range: 'bytes=0-0' },
+        });
+        const elapsed = Math.round(performance.now() - attemptStarted);
+        if (response.body) response.body.cancel().catch(() => {});
+        if (controller.signal.aborted) break;
+        return {
+          ok: response.status >= 200 && response.status < 400,
+          label: target.label,
+          ms: elapsed,
+          status: response.status,
+          error: '',
+        };
+      } catch (error) {
+        lastError = error && error.message ? error.message : String(error);
+      }
     }
+    return {
+      ok: false,
+      label: target.label,
+      ms: Math.round(performance.now() - started),
+      status: 0,
+      timedOut: controller.signal.aborted,
+      error: lastError || 'No response.',
+    };
+  } finally {
+    clearTimeout(timeout);
+    controller.abort();
   }
-  return {
-    ok: false,
-    label: target.label,
-    ms: Date.now() - started,
-    status: 0,
-    error: lastError || 'No response.',
-  };
 }
 
 function getNetworkStatus() {
   if (networkStatusTask) return networkStatusTask;
   networkStatusTask = readNetworkStatus().finally(() => { networkStatusTask = null; });
   return networkStatusTask;
+}
+
+function isValidNetworkIp(ip) {
+  return typeof ip === 'string' && isIP(ip) !== 0;
+}
+
+function networkCountryCode(value) {
+  return typeof value === 'string' && value !== 'XX' && /^[A-Z]{2}$/.test(value) ? value : '';
+}
+
+async function readNetworkLookup(url, signal) {
+  const response = await fetchThroughGameSession(url, { signal });
+  if (!response.ok) {
+    if (response.body) response.body.cancel().catch(() => {});
+    throw new Error('HTTP ' + response.status);
+  }
+  return response.json();
 }
 
 async function readNetworkStatus() {
@@ -2274,28 +2480,44 @@ async function readNetworkStatus() {
     userAgent: CHROME_UA,
     error: '',
   };
+  const regionSignal = AbortSignal.timeout(NETWORK_REQUEST_TIMEOUT_MS);
   try {
-    const res = await fetchThroughGameSession('https://api.ipify.org?format=json', {
-      signal: AbortSignal.timeout(8000),
-    });
-    const data = await res.json();
-    snapshot.ip = data.ip || '';
+    // Reserve time for the backup within the shared region lookup deadline.
+    const primarySignal = AbortSignal.any([regionSignal, AbortSignal.timeout(3000)]);
+    const geo = await readNetworkLookup('https://ipwho.is/', primarySignal);
+    if (geo?.success === true && isValidNetworkIp(geo.ip)) {
+      snapshot.ip = geo.ip;
+      snapshot.country = geo.country || '';
+      snapshot.countryCode = networkCountryCode(geo.country_code);
+      snapshot.city = geo.city || '';
+      snapshot.provider = geo.connection?.org || geo.connection?.isp || '';
+      if (snapshot.countryCode) return snapshot;
+    }
+  } catch {}
+
+  try {
+    regionSignal.throwIfAborted();
+    const geo = await readNetworkLookup('https://api.country.is/?fields=city,asn', regionSignal);
+    const countryCode = networkCountryCode(geo?.country);
+    if (isValidNetworkIp(geo?.ip) && (!snapshot.ip || countryCode)) {
+      return {
+        ...snapshot,
+        ip: geo.ip,
+        country: '',
+        countryCode,
+        city: geo.city || '',
+        provider: geo.asn?.organization || '',
+      };
+    }
+  } catch {}
+
+  if (snapshot.ip) return snapshot;
+  try {
+    const data = await readNetworkLookup('https://api.ipify.org?format=json', AbortSignal.timeout(NETWORK_REQUEST_TIMEOUT_MS));
+    if (!isValidNetworkIp(data?.ip)) throw new Error('Invalid IP address response.');
+    snapshot.ip = data.ip;
   } catch (error) {
     snapshot.error = error && error.message ? error.message : String(error);
-  }
-  if (snapshot.ip) {
-    try {
-      const geoRes = await fetchThroughGameSession(`https://ipwho.is/${encodeURIComponent(snapshot.ip)}`, {
-        signal: AbortSignal.timeout(8000),
-      });
-      const geo = await geoRes.json();
-      if (geo && geo.success) {
-        snapshot.country = geo.country || '';
-        snapshot.countryCode = geo.country_code || '';
-        snapshot.city = geo.city || '';
-        snapshot.provider = geo.connection && (geo.connection.org || geo.connection.isp) || '';
-      }
-    } catch {}
   }
   return snapshot;
 }
@@ -3031,7 +3253,7 @@ ipcMain.handle('native-overlay:open', (event, payload) => {
   if (
     !mainWindow ||
     mainWindow.isDestroyed() ||
-    event.sender.id !== mainWindow.webContents.id || payload?.kind === 'clicker-consent'
+    event.sender.id !== mainWindow.webContents.id || payload?.kind !== 'game-news'
   ) return false;
   return showOverlay(payload);
 });
@@ -3041,7 +3263,7 @@ ipcMain.handle('native-overlay:update', (event, payload) => {
     !mainWindow ||
     mainWindow.isDestroyed() ||
     event.sender.id !== mainWindow.webContents.id ||
-    payload?.kind === 'clicker-consent' || overlayState?.kind === 'clicker-consent'
+    payload?.kind !== 'game-news' || overlayState?.kind !== 'game-news'
   ) return false;
   return updateOverlay(payload);
 });
@@ -3151,6 +3373,25 @@ ipcMain.handle('language:set', (_, language) => {
   return setLanguage(language);
 });
 
+ipcMain.handle('appearance:set', (event, settings) => {
+  if (!isWindowControlSender(event) || !store.getStatus().healthy ||
+    !settings || typeof settings !== 'object' || Array.isArray(settings)) return null;
+  const { themeSource, darkFullscreen } = settings;
+  if ((themeSource !== undefined && themeSource !== normalizeThemeSource(themeSource)) ||
+    (darkFullscreen !== undefined && typeof darkFullscreen !== 'boolean') ||
+    (themeSource === undefined && darkFullscreen === undefined)) return null;
+  const view = {
+    ...currentConfig.view,
+    themeSource: themeSource ?? currentConfig.view.themeSource,
+    darkFullscreen: darkFullscreen ?? currentConfig.view.darkFullscreen,
+  };
+  const nextConfig = { ...currentConfig, view };
+  store.save(nextConfig);
+  currentConfig = nextConfig;
+  applyPreferredAppearance();
+  return { themeSource: view.themeSource, darkFullscreen: view.darkFullscreen };
+});
+
 ipcMain.handle('clicker:settings', async (event, settings) => {
   if (!mainWindow || mainWindow.isDestroyed() || event.sender.id !== mainWindow.webContents.id ||
     !settings || typeof settings !== 'object' || Array.isArray(settings) ||
@@ -3221,6 +3462,11 @@ ipcMain.handle('update:respond', (event, action) => {
     !updatePrompt
   ) return false;
   return resolveUpdatePrompt(action);
+});
+
+ipcMain.handle('update:hide-progress', (event) => {
+  if (!mainWindow || mainWindow.isDestroyed() || event.sender.id !== mainWindow.webContents.id) return false;
+  return closeUpdateProgressFallback();
 });
 
 function writeClipboardText(text, clearPassword = false) {
@@ -3543,10 +3789,9 @@ app.whenReady().then(() => {
   configureAboutPanel();
   setupAutoUpdater();
   Menu.setApplicationMenu(buildAppMenu());
-  updateNativeAppearance();
   nativeTheme.on('updated', updateNativeAppearance);
   createWindow();
-  setTimeout(() => checkForUpdates(), 3000);
+  if (!isUpdateProgressPreview()) setTimeout(() => checkForUpdates(), 3000);
   app.on('activate', () => {
     if (quitAfterFlush) return;
     if (miniWindowMode) closeMiniWindow();

@@ -36,7 +36,7 @@ test('shows the approved empty-notes message in the fallback dialog without disa
   const nodes = new Map();
   function node(id) {
     if (!nodes.has(id)) nodes.set(id, {
-      textContent: '', open: false, disabled: false,
+      textContent: '', open: false, disabled: false, dataset: {},
       showModal() { this.open = true; }, focus() {},
     });
     return nodes.get(id);
@@ -44,7 +44,7 @@ test('shows the approved empty-notes message in the fallback dialog without disa
   const context = vm.createContext({ byId: node, currentLanguage: 'zh', setTimeout(callback) { callback(); } });
   const dictionary = source.slice(source.indexOf('  var scrollLabels ='), source.indexOf('  var pingFields ='));
   const translate = source.slice(source.indexOf('  function t('), source.indexOf('  function errorText('));
-  const prompt = source.slice(source.indexOf('  function showUpdatePrompt('), source.indexOf('  function respondToUpdatePrompt('));
+  const prompt = source.slice(source.indexOf('  function setUpdateDialogMode('), source.indexOf('  function respondToUpdatePrompt('));
   vm.runInContext(dictionary + translate + prompt, context);
   for (const notes of [undefined, '', '  \n\t']) {
     context.showUpdatePrompt({ version: '1.3.0', notes });

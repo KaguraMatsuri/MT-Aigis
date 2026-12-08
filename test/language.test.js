@@ -26,6 +26,8 @@ function mainHarness(options = {}) {
     currentConfig: { view: { language: options.language || 'auto' } },
     updateState: { status: 'idle', message: '', version: '', error: '' },
     updateMessage: null,
+    overlayState: null,
+    updateProgressFallback: false,
     sendToRenderer(channel, state) { notifications.push({ channel, state }); },
     debugLog() {},
     app: {
@@ -145,13 +147,14 @@ test('relocalizes download progress and errors without replacing their update st
   assert.equal(context.updateState.error, '更新に失敗しました');
 });
 
-test('switches sidebar text and accessible labels in all four languages without clearing progress', () => {
+test('switches sidebar text, connection failures and accessible labels without clearing progress', async () => {
   const nodes = new Map();
   function node(id) {
     if (!nodes.has(id)) nodes.set(id, {
       textContent: '',
       value: '3',
-      classList: { contains() { return false; } },
+      dataset: {},
+      classList: { contains() { return false; }, toggle() {} },
       setAttribute(name, value) { this[name] = value; },
     });
     return nodes.get(id);
@@ -159,10 +162,12 @@ test('switches sidebar text and accessible labels in all four languages without 
   const label = { dataset: { i18n: 'tabSettings' } };
   const aria = { dataset: { i18nAria: 'customUrl' }, setAttribute(name, value) { this[name] = value; } };
   const tooltip = { dataset: { i18nTitle: 'miniWindow' } };
+  const ping = node('ping-proton');
   const document = {
     documentElement: {},
     querySelectorAll(selector) {
-      return { '[data-i18n]': [label], '[data-i18n-aria]': [aria], '[data-i18n-title]': [tooltip] }[selector];
+      if (selector === '[data-i18n]') return ping.dataset.i18n ? [label, ping] : [label];
+      return { '[data-i18n-aria]': [aria], '[data-i18n-title]': [tooltip] }[selector];
     },
   };
   const context = vm.createContext({
@@ -174,15 +179,23 @@ test('switches sidebar text and accessible labels in all four languages without 
     alwaysOnTopEnabled: false,
     gameNewsState: null,
     telemetryState: null,
+    vaultState: { exists: true, fields: { email: '-***', password: '***', twofa: '***' } },
+    networkStatus: { ip: '', error: 'net::ERR_TUNNEL_CONNECTION_FAILED' },
+    pingTasks: {},
+    pingFields: { proton: ping },
+    api: { async invoke() { return { ok: false, status: 0 }; } },
     syncMuteState() {},
     applyAlwaysOnTopState() {},
+    updateTotpProgress() {},
   });
   vm.runInContext([
     section(sidebarSource, '  var scrollLabels =', '  var pingFields ='),
     section(sidebarSource, '  function t(', '  function errorText('),
     section(sidebarSource, '  function applyLanguage(', '  function showPage('),
-    section(sidebarSource, '  function updateScrollControl(', '  function renderCache('),
+    section(sidebarSource, '  function renderNetworkStatus(', '  function refreshNetworkStatus('),
+    section(sidebarSource, '  function runPing(', '  function renderCache('),
     section(sidebarSource, '  function renderClickerLabels(', '  function renderClickerHold('),
+    section(sidebarSource, '  function renderVault(', '  function refreshVault('),
     section(sidebarSource, '  function updateUpdateState(', '  function telemetryStatusKey('),
   ].join('\n'), context);
   node('story-skip-key').textContent = 'S';
@@ -193,19 +206,31 @@ test('switches sidebar text and accessible labels in all four languages without 
   assert.equal(node('scroll-level-label').textContent, '標準');
   assert.equal(tooltip.title, '摸魚模式');
   assert.equal(node('btn-story-skip').title, '跳過劇情[S]');
+  assert.equal(node('vault-status-copy').textContent, '點擊即可複製');
+  assert.equal(node('network-ip').textContent, '偵測失敗');
   context.applyLanguage('en');
   assert.equal(label.textContent, 'Settings');
   assert.equal(node('btn-story-skip').title, 'Skip Story[S]');
+  assert.equal(node('vault-status-copy').textContent, 'Click to copy');
+  assert.equal(node('network-ip').textContent, 'Check failed');
   context.updateUpdateState({ status: 'downloading', message: 'Downloading 42%...' });
   context.applyLanguage('ja');
   assert.equal(label.textContent, '設定');
   assert.equal(node('btn-story-skip').title, 'ストーリースキップ[S]');
+  assert.equal(node('vault-status-copy').textContent, 'クリックでコピー');
+  assert.equal(node('network-ip').textContent, '確認失敗');
   assert.equal(node('update-state').textContent, 'Downloading 42%...');
   context.updateUpdateState({ status: 'downloading', message: 'ダウンロード中 42%...' });
   assert.equal(node('update-state').textContent, 'ダウンロード中 42%...');
   context.applyLanguage('zh');
   assert.equal(document.documentElement.lang, 'zh-CN');
   assert.equal(label.textContent, '设置');
+  assert.equal(node('vault-status-copy').textContent, '点击即可复制');
+  assert.equal(node('network-ip').textContent, '检测失败');
+  await context.runPing('proton');
+  assert.equal(ping.textContent, '失败');
+  context.applyLanguage('en');
+  assert.equal(ping.textContent, 'Failed');
 });
 
 test('renders the Traditional Chinese About window using the existing query parameters', () => {
@@ -242,7 +267,7 @@ test('keeps Traditional Chinese through overlay state updates and rendering', ()
   let onState;
   const nodes = new Map();
   function node(id) {
-    if (!nodes.has(id)) nodes.set(id, { addEventListener() {}, showModal() { this.open = true; }, focus() {} });
+    if (!nodes.has(id)) nodes.set(id, { dataset: {}, addEventListener() {}, removeAttribute() {}, showModal() { this.open = true; }, focus() {} });
     return nodes.get(id);
   }
   const document = {

@@ -1,3 +1,9 @@
+@property --light-theme-mix {
+  syntax: "<percentage>";
+  inherits: true;
+  initial-value: 0%;
+}
+
 :root {
   color-scheme: dark light;
   --sidebar-width: 360px;
@@ -6,22 +12,23 @@
   --sidebar-transition-easing: cubic-bezier(0.4, 0, 0.2, 1);
   --top-bar-height: 48px;
   --bottom-bar-height: 52px;
-  --window: #101011;
-  --sidebar: #1c1c1e;
-  --chrome-surface: var(--sidebar);
-  --surface: #2c2c2e;
-  --surface-hover: #363638;
-  --surface-strong: #3a3a3c;
-  --line: rgba(255, 255, 255, 0.11);
-  --game-fill: #101011;
-  --text: #f5f5f7;
-  --muted: #a1a1a6;
-  --subtle: #737378;
-  --accent: #f2f2f7;
-  --accent-ink: #1c1c1e;
-  --success: #a9b7ac;
-  --danger: #dc9b9b;
-  --shadow: 0 8px 24px rgba(0, 0, 0, 0.16);
+  --light-theme-mix: 0%;
+  --window: color-mix(in srgb, #f2f2f7 var(--light-theme-mix), #101011);
+  --sidebar: color-mix(in srgb, rgba(246, 246, 248, 0.96) var(--light-theme-mix), #1c1c1e);
+  --chrome-surface: color-mix(in srgb, #f2f2f7 var(--light-theme-mix), #1c1c1e);
+  --surface: color-mix(in srgb, #fff var(--light-theme-mix), #2c2c2e);
+  --surface-hover: color-mix(in srgb, #f2f2f4 var(--light-theme-mix), #363638);
+  --surface-strong: color-mix(in srgb, #e9e9ed var(--light-theme-mix), #3a3a3c);
+  --line: color-mix(in srgb, rgba(60, 60, 67, 0.16) var(--light-theme-mix), rgba(255, 255, 255, 0.11));
+  --game-fill: var(--window);
+  --text: color-mix(in srgb, #1c1c1e var(--light-theme-mix), #f5f5f7);
+  --muted: color-mix(in srgb, #6e6e73 var(--light-theme-mix), #a1a1a6);
+  --subtle: color-mix(in srgb, #8e8e93 var(--light-theme-mix), #737378);
+  --accent: color-mix(in srgb, #3a3a3c var(--light-theme-mix), #f2f2f7);
+  --accent-ink: color-mix(in srgb, #fff var(--light-theme-mix), #1c1c1e);
+  --success: color-mix(in srgb, #607667 var(--light-theme-mix), #a9b7ac);
+  --danger: color-mix(in srgb, #a95454 var(--light-theme-mix), #dc9b9b);
+  --shadow: 0 8px 24px color-mix(in srgb, rgba(25, 25, 28, 0.06) var(--light-theme-mix), rgba(0, 0, 0, 0.16));
   --frame-control-background: color-mix(in srgb, var(--surface) 84%, var(--window));
   --frame-control-border: color-mix(in srgb, var(--line) 86%, transparent);
   --frame-control-shadow: 0 4px 14px rgba(0, 0, 0, 0.1);
@@ -29,22 +36,13 @@
 
 @media (prefers-color-scheme: light) {
   :root {
-    --window: #f2f2f7;
-    --sidebar: rgba(246, 246, 248, 0.96);
-    --chrome-surface: var(--window);
-    --surface: #fff;
-    --surface-hover: #f2f2f4;
-    --surface-strong: #e9e9ed;
-    --line: rgba(60, 60, 67, 0.16);
-    --game-fill: #f2f2f7;
-    --text: #1c1c1e;
-    --muted: #6e6e73;
-    --subtle: #8e8e93;
-    --accent: #3a3a3c;
-    --accent-ink: #fff;
-    --success: #607667;
-    --danger: #a95454;
-    --shadow: 0 8px 24px rgba(25, 25, 28, 0.06);
+    --light-theme-mix: 100%;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :root {
+    transition: --light-theme-mix 140ms ease-out;
   }
 }
 
@@ -233,10 +231,7 @@ body.sidebar-collapsed #game-loading-surface {
   overflow: hidden;
   background: var(--sidebar);
   border-left: 1px solid var(--line);
-  transition:
-    width var(--sidebar-transition-duration) var(--sidebar-transition-easing),
-    background-color var(--sidebar-transition-duration) ease,
-    border-color var(--sidebar-transition-duration) ease;
+  transition: width var(--sidebar-transition-duration) var(--sidebar-transition-easing);
 }
 
 #sidebar::before {
@@ -712,6 +707,13 @@ input:focus-visible {
   gap: 3px;
 }
 
+#network-ip {
+  min-width: 0;
+  max-width: 65%;
+  overflow-wrap: anywhere;
+  text-align: end;
+}
+
 .summary-label {
   color: var(--muted);
   font-size: 11px;
@@ -1087,57 +1089,49 @@ select {
   background: var(--surface-strong);
 }
 
-#proxy-scheme-picker {
+.appearance-row {
   margin-top: 12px;
 }
 
-#proxy-scheme-summary {
+#dark-fullscreen-toggle {
+  appearance: none;
   position: relative;
-  display: grid;
-  place-items: center;
-  padding: 0 32px;
+  justify-self: end;
+  width: 34px;
+  height: 20px;
+  min-height: 20px;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface-strong);
   cursor: pointer;
 }
 
-#proxy-scheme-summary::-webkit-details-marker {
-  display: none;
-}
-
-#proxy-scheme-summary::after {
+#dark-fullscreen-toggle::after {
   position: absolute;
-  right: 14px;
-  top: calc(50% - 5px);
-  width: 7px;
-  height: 7px;
-  border: solid var(--muted);
-  border-width: 0 1.5px 1.5px 0;
-  transform: rotate(45deg);
+  inset-block-start: 2px;
+  inset-inline-start: 2px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--muted);
   content: "";
 }
 
-#proxy-scheme-picker[open] > summary::after {
-  transform: rotate(225deg);
+#dark-fullscreen-toggle:checked {
+  background: var(--accent);
 }
 
-.proxy-scheme-options {
-  display: grid;
-  margin-top: 8px;
-  overflow: hidden;
-  border: 1px solid var(--line);
-  border-radius: 10px;
+#dark-fullscreen-toggle:checked::after {
+  inset-inline-start: auto;
+  inset-inline-end: 2px;
+  background: var(--accent-ink);
 }
 
-.proxy-scheme-options .control {
-  border: 0;
-  border-radius: 0;
-}
-
-.proxy-scheme-options .control + .control {
-  border-top: 1px solid var(--line);
-}
-
-.proxy-scheme-options .control[aria-pressed="true"] {
-  background: var(--surface-hover);
+#proxy-scheme-picker {
+  width: 100%;
+  margin-top: 12px;
 }
 
 #proxy-endpoint-fields {
@@ -1205,35 +1199,38 @@ body.sidebar-collapsed .game-actions {
 .clicker-cps-control output { color: var(--muted); font-size: 10px; }
 
 #clicker-setting-label,
-#btn-story-skip,
-.clicker-shortcut {
+#btn-story-skip {
   display: inline-flex;
   align-items: center;
   gap: 6px;
 }
 
-.keyboard-icon { display: none; }
-.has-keyboard-icon .keyboard-icon {
-  display: inline-block;
-  flex: none;
-  width: 16px;
-  height: 16px;
-  background-color: currentColor;
-  mask: var(--keyboard-icon) center / contain no-repeat;
+.clicker-keycap {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  min-inline-size: 16px;
+  block-size: 16px;
+  padding-inline: 0.5em;
+  border: 1px solid color-mix(in srgb, var(--text) 20%, transparent);
+  border-block-end-width: 2px;
+  border-radius: 4px;
+  color: var(--text);
+  background: var(--chrome-surface);
+  font: 600 10px/1 "SF Mono", Menlo, monospace;
   pointer-events: none;
 }
 
 .clicker-key-control { position: relative; min-width: 0; }
-.clicker-key-control .keyboard-icon {
+.clicker-key-control .clicker-keycap {
   position: absolute;
   top: 50%;
   left: 10px;
   transform: translateY(-50%);
 }
-.has-keyboard-icon #story-skip-key,
-.has-keyboard-icon #clicker-setting-key { display: none; }
-.has-keyboard-icon #clicker-key { color: transparent; }
-.has-keyboard-icon #clicker-key::selection { color: transparent; background: transparent; }
+#clicker-key { color: transparent; }
+#clicker-key::selection { color: transparent; background: transparent; }
 
 #clicker-enabled {
   width: 20px;
@@ -1390,6 +1387,23 @@ body.sidebar-collapsed .game-actions {
 
 .update-dialog-actions .control {
   min-height: 44px;
+}
+
+.update-progress-bar:not([hidden]) {
+  display: block;
+  width: calc(100% - 48px);
+  height: 8px;
+  margin: 14px 24px 0;
+  accent-color: var(--accent);
+}
+
+.update-dialog[data-kind="app-update-progress"] .update-dialog-actions {
+  grid-template-columns: 1fr;
+  justify-items: end;
+}
+
+.update-dialog[data-kind="app-update-progress"] .update-dialog-actions .control {
+  padding-inline: 16px;
 }
 
 html.native-overlay-root,

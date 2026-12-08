@@ -3,6 +3,9 @@
 
   var api = window.mtAigisOverlay;
   var dialog = document.getElementById('native-overlay-dialog');
+  var progress = document.getElementById('native-overlay-progress');
+  var closeButton = document.getElementById('native-overlay-close');
+  var openButton = document.getElementById('native-overlay-open');
   var currentUrl = '';
   var currentKind = '';
   if (!api || !dialog) return;
@@ -17,27 +20,33 @@
   }
 
   api.onState(function (state) {
-    if (!state || ['game-news', 'app-update', 'clicker-consent'].indexOf(state.kind) < 0) return;
+    if (!state || ['game-news', 'app-update', 'app-update-progress', 'clicker-consent'].indexOf(state.kind) < 0) return;
+    var focusClose = !dialog.open || currentKind !== state.kind;
     currentKind = state.kind;
+    var updateProgress = currentKind === 'app-update-progress';
+    dialog.dataset.kind = currentKind;
     document.documentElement.lang = state.language === 'zh' ? 'zh-CN' : state.language || 'en';
-    document.querySelector('.update-dialog-mark').textContent = state.kind === 'app-update' ? '↑' : 'i';
+    document.querySelector('.update-dialog-mark').textContent = currentKind === 'app-update' || updateProgress ? '↑' : 'i';
     document.getElementById('native-overlay-kicker').textContent = state.kicker || '';
-    document.getElementById('native-overlay-kicker').hidden = state.kind === 'clicker-consent';
+    document.getElementById('native-overlay-kicker').hidden = !state.kicker || currentKind === 'clicker-consent';
     document.getElementById('native-overlay-title').textContent = state.title || 'MT-Aigis';
     document.getElementById('native-overlay-date').textContent = state.date || '';
-    document.getElementById('native-overlay-date').hidden = state.kind === 'clicker-consent';
+    document.getElementById('native-overlay-date').hidden = currentKind === 'clicker-consent' || (updateProgress && !state.date);
     document.getElementById('native-overlay-body').textContent = state.body || '';
-    document.getElementById('native-overlay-close').textContent = state.closeLabel || 'Close';
-    document.getElementById('native-overlay-open').textContent = state.visitLabel || 'Open';
+    progress.hidden = !updateProgress || state.progress === undefined;
+    if (Number.isFinite(state.progress)) progress.value = state.progress;
+    else progress.removeAttribute('value');
+    closeButton.textContent = state.closeLabel || 'Close';
+    openButton.textContent = state.visitLabel || 'Open';
+    openButton.hidden = updateProgress;
     currentUrl = state.url || '';
-    document.getElementById('native-overlay-open').disabled =
-      state.kind !== 'app-update' && state.kind !== 'clicker-consent' && !currentUrl;
+    openButton.disabled = currentKind !== 'app-update' && currentKind !== 'clicker-consent' && !currentUrl;
     if (!dialog.open) dialog.showModal();
-    setTimeout(function () { document.getElementById('native-overlay-close').focus(); }, 0);
+    if (focusClose) closeButton.focus();
   });
 
-  document.getElementById('native-overlay-close').addEventListener('click', closeOverlay);
-  document.getElementById('native-overlay-open').addEventListener('click', function () {
+  closeButton.addEventListener('click', closeOverlay);
+  openButton.addEventListener('click', function () {
     if (currentKind === 'clicker-consent') {
       if (dialog.open) dialog.close();
       api.respondClicker('allow');

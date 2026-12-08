@@ -1,4 +1,5 @@
 const assert = require('node:assert/strict');
+const { isIP } = require('node:net');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -58,6 +59,7 @@ function harness(options = {}) {
       headers: { get() { return String(options.totalBytes); } }, body: options.body,
     })),
     setUpdateState(status, key, _extra, values) {
+      if (status === 'verifying') { assert.equal(key, 'updateVerifying'); return; }
       assert.equal(key, 'updateDownloadingPercent');
       states.push({ status, percent: values.percent });
     },
@@ -88,7 +90,7 @@ function bufferedSource(count, chunk) {
   } });
 }
 
-test('bounds download buffering, throttles progress, and reaches 100 only after verified completion', async (t) => {
+test('bounds download buffering and throttles progress below 100 until the installer phase', async (t) => {
   const count = 1024;
   const chunk = Buffer.alloc(16 * 1024, 7);
   const digest = crypto.createHash('sha512');
@@ -98,8 +100,8 @@ test('bounds download buffering, throttles progress, and reaches 100 only after 
   assert.equal(h.writtenBytes, count * chunk.length);
   assert.ok(h.maximumBuffered <= 128 * 1024, h.maximumBuffered);
   assert.ok(h.states.length <= 12, h.states.length);
-  assert.equal(h.states.at(-1).percent, 100);
-  assert.ok(h.states.slice(0, -1).every(state => state.percent < 100));
+  assert.ok(h.states.length > 0);
+  assert.ok(h.states.every(state => state.percent < 100));
   assert.equal(h.renamed.length, 1);
   assert.equal(h.removed.length, 0);
   assert.ok(h.timers.every(timer => !timer.active));
@@ -191,6 +193,7 @@ function updateCheckHarness(options = {}) {
     async readLatestGithubRelease() { calls.release++; return null; },
     appVersionValue() { return '1.2.0'; },
     async showUpdateNotification() { calls.prompt++; return 'install'; },
+    showUpdateProgress() {},
     async downloadUpdateDmg() {
       calls.download++;
       return options.download ? options.download(context, calls.download) : '/virtual/update.dmg';
@@ -266,15 +269,22 @@ test('keeps the no-update result when the manifest version matches the installed
   assert.equal(h.calls.download, 0);
 });
 
-test('applies separate timeouts to IP and region queries and returns the available IP on region failure', async () => {
-  const signals = [];
+test('falls back to an IP-only lookup in the same session when geolocation fails', async () => {
+  const signals = [], urls = [], deadlines = [];
   const context = vm.createContext({
     CHROME_UA: 'fixture',
+    NETWORK_REQUEST_TIMEOUT_MS: 5000,
+    isIP,
     networkStatusTask: null,
-    AbortSignal: { timeout(delay) { assert.equal(delay, 8000); const signal = new AbortController().signal; signals.push(signal); return signal; } },
+    AbortSignal: { any: AbortSignal.any, timeout(delay) {
+      deadlines.push(delay);
+      return new AbortController().signal;
+    } },
     async fetchThroughGameSession(url, options) {
       assert.ok(options.signal);
-      if (url.includes('ipify')) return { async json() { return { ip: '192.0.2.1' }; } };
+      signals.push(options.signal);
+      urls.push(url);
+      if (url.includes('ipify')) return { ok: true, async json() { return { ip: '192.0.2.1' }; } };
       throw new Error('fixture region timeout');
     },
   });
@@ -282,8 +292,10 @@ test('applies separate timeouts to IP and region queries and returns the availab
   const status = await context.getNetworkStatus();
   assert.equal(status.ip, '192.0.2.1');
   assert.equal(status.countryCode, '');
-  assert.equal(signals.length, 2);
-  assert.notEqual(signals[0], signals[1]);
+  assert.equal(status.error, '');
+  assert.deepEqual(urls, ['https://ipwho.is/', 'https://api.country.is/?fields=city,asn', 'https://api.ipify.org?format=json']);
+  assert.equal(new Set(signals).size, 3);
+  assert.deepEqual(deadlines, [5000, 3000, 5000]);
 });
 
 test('isolates overlapping downloads from two client instances sharing Downloads', async () => {

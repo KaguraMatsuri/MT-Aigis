@@ -9,6 +9,7 @@
   var currentGameNewsUrl = '';
   var sidebarTransitionTask = null;
   var pingTasks = {};
+  var networkStatus = null;
   var networkStatusTask = null;
   var volumeEditing = false;
   var volumeTimer = null;
@@ -75,6 +76,11 @@
       language: '语言',
       languageHelp: '默认跟随系统语言。',
       langAuto: '自动',
+      colorMode: '颜色模式',
+      colorModeSystem: '跟随系统',
+      colorModeLight: '浅色',
+      colorModeDark: '深色',
+      darkFullscreen: '暗色全屏幕',
       telemetryKicker: '匿名统计',
       telemetryTitle: '使用人数',
       telemetryOnline: '同时在线',
@@ -135,11 +141,12 @@
       proxyPort: '端口',
       proxyReloadHint: '切换线路会重新加载一次游戏页面，可能打断当前操作。',
       pingFailed: '失败',
+      pingTimeout: '连接超时',
       readFailed: '读取失败',
       vaultMissing: '密码库未创建',
       vaultSaved: '密码库已保存',
       vaultCreate: '点击编辑按钮开始编辑。',
-      vaultCopy: '点击隐藏内容即可复制。',
+      vaultCopy: '点击即可复制',
       editing: '正在编辑',
       emailLogin: '邮箱 / Login ID',
       twofaSecret: '2FA / TOTP Secret',
@@ -211,6 +218,11 @@
       language: '語言',
       languageHelp: '預設跟隨系統語言。',
       langAuto: '自動',
+      colorMode: '色彩模式',
+      colorModeSystem: '跟隨系統',
+      colorModeLight: '淺色',
+      colorModeDark: '深色',
+      darkFullscreen: '暗色全螢幕',
       telemetryKicker: '匿名統計',
       telemetryTitle: '使用人數',
       telemetryOnline: '同時在線',
@@ -271,11 +283,12 @@
       proxyPort: '連接埠',
       proxyReloadHint: '切換連線會重新載入一次遊戲頁面，可能中斷目前的操作。',
       pingFailed: '失敗',
+      pingTimeout: '連線逾時',
       readFailed: '讀取失敗',
       vaultMissing: '密碼庫未建立',
       vaultSaved: '密碼庫已儲存',
       vaultCreate: '點擊編輯按鈕開始編輯。',
-      vaultCopy: '點擊隱藏內容即可複製。',
+      vaultCopy: '點擊即可複製',
       editing: '正在編輯',
       emailLogin: '電子郵件 / Login ID',
       twofaSecret: '2FA / TOTP Secret',
@@ -347,6 +360,11 @@
       language: 'Language',
       languageHelp: 'Follows system language by default.',
       langAuto: 'Auto',
+      colorMode: 'Color Mode',
+      colorModeSystem: 'System',
+      colorModeLight: 'Light',
+      colorModeDark: 'Dark',
+      darkFullscreen: 'Dark in Full Screen',
       telemetryKicker: 'Anonymous Usage',
       telemetryTitle: 'Usage Counts',
       telemetryOnline: 'Online Now',
@@ -407,11 +425,12 @@
       proxyPort: 'Port',
       proxyReloadHint: 'Switching connections reloads the game page and may interrupt what you are doing.',
       pingFailed: 'Failed',
+      pingTimeout: 'Connection timed out',
       readFailed: 'Read failed',
       vaultMissing: 'Vault not created',
       vaultSaved: 'Vault saved',
       vaultCreate: 'Click Edit to start editing.',
-      vaultCopy: 'Click a hidden value to copy.',
+      vaultCopy: 'Click to copy',
       editing: 'Editing',
       emailLogin: 'Email / Login ID',
       twofaSecret: '2FA / TOTP Secret',
@@ -483,6 +502,11 @@
       language: '言語',
       languageHelp: '既定ではシステム言語に従います。',
       langAuto: '自動',
+      colorMode: 'カラーモード',
+      colorModeSystem: 'システムに合わせる',
+      colorModeLight: 'ライト',
+      colorModeDark: 'ダーク',
+      darkFullscreen: '全画面時はダークモード',
       telemetryKicker: '匿名統計',
       telemetryTitle: '利用数',
       telemetryOnline: '現在オンライン',
@@ -543,11 +567,12 @@
       proxyPort: 'ポート',
       proxyReloadHint: '接続を切り替えるとゲームページが再読み込みされ、操作が中断されることがあります。',
       pingFailed: '失敗',
+      pingTimeout: '接続タイムアウト',
       readFailed: '読み取り失敗',
       vaultMissing: 'パスワード未作成',
       vaultSaved: 'パスワード保存済み',
       vaultCreate: '編集ボタンを押すと編集できます。',
-      vaultCopy: '非表示の項目をクリックしてコピーします。',
+      vaultCopy: 'クリックでコピー',
       editing: '編集中',
       emailLogin: 'メール / Login ID',
       twofaSecret: '2FA / TOTP Secret',
@@ -662,6 +687,8 @@
     updateScrollControl(byId('scroll-level').value || 5);
     renderClickerLabels();
     updateUpdateState(updateStatus);
+    if (vaultState) renderVault(vaultState);
+    if (networkStatus) renderNetworkStatus(networkStatus);
     if (gameNewsState) renderGameNews(gameNewsState);
     if (telemetryState) renderTelemetryState(telemetryState);
   }
@@ -820,31 +847,62 @@
     });
   }
 
+  function renderNetworkStatus(network) {
+    networkStatus = network;
+    byId('network-ip').textContent = network.ip || t(network.error ? 'networkFailed' : 'unavailable');
+    byId('network-region').textContent =
+      [network.countryCode, network.city, network.provider].filter(Boolean).join(' · ') || t('unknownRegion');
+    var warn = !!network.countryCode && network.countryCode !== 'JP';
+    var warning = byId('network-warning');
+    warning.classList.toggle('hidden', !warn);
+    warning.textContent = warn ? t('dmmIpWarning') : '';
+  }
+
   function refreshNetworkStatus(showMessage) {
     if (networkStatusTask) return networkStatusTask;
     networkStatusTask = api.invoke('network:status').then(function (network) {
-      byId('network-ip').textContent = network.ip || network.error || t('unavailable');
-      byId('network-region').textContent =
-        [network.countryCode, network.city, network.provider].filter(Boolean).join(' · ') || t('unknownRegion');
-      var warning = byId('network-warning');
-      warning.classList.toggle('hidden', network.countryCode === 'JP' || !network.countryCode);
-      warning.textContent = network.countryCode === 'JP' || !network.countryCode
-        ? ''
-        : t('dmmIpWarning');
-      if (showMessage) setRuntime(t('networkRefreshed'), false);
-    }).catch(function (error) {
-      byId('network-ip').textContent = t('networkFailed');
-      if (showMessage) setRuntime(errorText(error), true);
+      renderNetworkStatus(network);
+      var failed = !network.ip && !!network.error;
+      if (showMessage) setRuntime(t(failed ? 'networkFailed' : 'networkRefreshed'), failed);
+    }).catch(function () {
+      renderNetworkStatus({ error: true });
+      if (showMessage) setRuntime(t('networkFailed'), true);
     }).finally(function () { networkStatusTask = null; });
     return networkStatusTask;
+  }
+
+  function installAppearanceSettings(configTask) {
+    var colorMode = byId('color-mode-select');
+    var fullscreen = byId('dark-fullscreen-toggle');
+    var saved;
+
+    function render() {
+      colorMode.value = saved.themeSource || 'system';
+      fullscreen.checked = saved.darkFullscreen !== false;
+      colorMode.disabled = fullscreen.disabled = false;
+    }
+
+    async function save(patch) {
+      colorMode.disabled = fullscreen.disabled = true;
+      var result = await api.invoke('appearance:set', patch).catch(function () { return null; });
+      if (result) saved = result;
+      render();
+      setSettingsMessage(result ? '' : t('error'), !result);
+    }
+
+    configTask.then(function (config) {
+      saved = config.view || {};
+      render();
+    }, function () {
+      setSettingsMessage(t('readFailed'), true);
+    });
+    colorMode.addEventListener('change', function () { save({ themeSource: this.value }); });
+    fullscreen.addEventListener('change', function () { save({ darkFullscreen: this.checked }); });
   }
 
   function installProxySettings(configTask) {
     var form = byId('proxy-settings');
     var picker = byId('proxy-scheme-picker');
-    var summary = byId('proxy-scheme-summary');
-    var currentScheme = byId('proxy-scheme-current');
-    var choices = picker.querySelectorAll('[data-proxy-scheme]');
     var endpoint = byId('proxy-endpoint-fields');
     var host = byId('proxy-host');
     var port = byId('proxy-port');
@@ -853,8 +911,6 @@
     var save = byId('proxy-save');
     var message = byId('proxy-message');
     var saved = null;
-    var scheme = 'system';
-    var endpointEditing = false;
     var saving = false;
     var canRetry = false;
 
@@ -866,6 +922,7 @@
     }
 
     function draft() {
+      var scheme = picker.value;
       if (scheme === 'system') return { ...saved, enabled: false };
       return {
         enabled: true,
@@ -877,17 +934,10 @@
 
     function syncControls() {
       var locked = !saved || saving;
-      var showEndpoint = scheme !== 'system' && endpointEditing;
-      summary.setAttribute('aria-disabled', String(locked));
+      var showEndpoint = picker.value !== 'system';
+      picker.disabled = locked;
       endpoint.disabled = locked || !showEndpoint;
       endpoint.classList.toggle('hidden', !showEndpoint);
-      if (scheme === 'system') currentScheme.dataset.i18n = 'proxyDefault';
-      else delete currentScheme.dataset.i18n;
-      currentScheme.textContent = scheme === 'system' ? t('proxyDefault') : scheme.toUpperCase();
-      choices.forEach(function (button) {
-        button.disabled = locked;
-        button.setAttribute('aria-pressed', String(button.dataset.proxyScheme === scheme));
-      });
       var next = draft();
       var changed = saved && (next.enabled !== saved.enabled || (showEndpoint &&
         ['scheme', 'host', 'port'].some(function (key) { return next[key] !== saved[key]; })));
@@ -897,11 +947,9 @@
     }
 
     function resetEditor() {
-      scheme = saved.enabled && ['http', 'https', 'socks5'].includes(saved.scheme) ? saved.scheme : 'system';
+      picker.value = saved.enabled && ['http', 'https', 'socks5'].includes(saved.scheme) ? saved.scheme : 'system';
       host.value = saved.host;
       port.value = saved.port;
-      endpointEditing = false;
-      picker.open = false;
       syncControls();
     }
 
@@ -913,27 +961,16 @@
       showMessage('readFailed', true);
     });
 
-    summary.addEventListener('click', function (event) {
-      if (!saved || saving) event.preventDefault();
-    });
-    choices.forEach(function (button) {
-      button.addEventListener('click', function () {
-        scheme = button.dataset.proxyScheme;
-        endpointEditing = scheme !== 'system';
-        picker.open = false;
-        showMessage('');
-        syncControls();
-        (endpointEditing ? host : summary).focus();
-      });
-    });
+    function draftChanged() {
+      showMessage('');
+      syncControls();
+    }
+    picker.addEventListener('change', draftChanged);
+    endpoint.addEventListener('input', draftChanged);
     cancel.addEventListener('click', function () {
       resetEditor();
       showMessage(canRetry ? 'pingFailed' : '', canRetry);
-      summary.focus();
-    });
-    form.addEventListener('input', function () {
-      showMessage('');
-      syncControls();
+      picker.focus();
     });
     form.addEventListener('submit', async function (event) {
       event.preventDefault();
@@ -951,7 +988,7 @@
       } else {
         saved = next;
         resetEditor();
-        summary.focus();
+        picker.focus();
       }
     });
   }
@@ -1053,16 +1090,25 @@
   function runPing(target) {
     if (pingTasks[target]) return pingTasks[target];
     var field = pingFields[target];
+    delete field.dataset.i18n;
     field.textContent = '...';
+    field.title = '';
     field.className = 'ping-value testing';
-    pingTasks[target] = api.invoke('network:ping', target).then(function (result) {
-      field.textContent = result.ok ? result.ms + ' ms' : t('pingFailed');
-      field.title = result.error || '';
-      field.className = 'ping-value ' + (result.ok ? 'ok' : 'failed');
-    }).catch(function (error) {
-      field.textContent = t('pingFailed');
-      field.title = errorText(error);
+    function showFailure(key, details) {
+      field.dataset.i18n = key;
+      field.textContent = t(key);
+      field.title = details;
       field.className = 'ping-value failed';
+    }
+    pingTasks[target] = api.invoke('network:ping', target).then(function (result) {
+      if (result.ok || result.status >= 400) {
+        field.textContent = result.ok ? result.ms + ' ms' : 'HTTP ' + result.status;
+        field.className = 'ping-value ' + (result.ok ? 'ok' : 'failed');
+      } else {
+        showFailure(result.timedOut ? 'pingTimeout' : 'pingFailed', result.error || '');
+      }
+    }).catch(function (error) {
+      showFailure('pingFailed', errorText(error));
     }).finally(function () { delete pingTasks[target]; });
     return pingTasks[target];
   }
@@ -1103,20 +1149,15 @@
     if (!state) return;
     var newlyAcknowledged = clickerState && !clickerState.acknowledged && state.acknowledged;
     var bindingChanged = clickerState && clickerState.keyCode !== state.keyCode;
-    var updateKeyIcon = !clickerState || bindingChanged;
     clickerState = state;
     var button = byId('btn-story-skip');
     button.hidden = !state.enabled;
     button.disabled = !state.available;
     var keyLabel = (state.keyCode || 'KeyB').replace(/^(Key|Digit)/, '');
-    if (updateKeyIcon) {
-      var keyIcon = api.getKeyIcon(state.keyCode || 'KeyB');
-      document.documentElement.style.setProperty('--keyboard-icon', keyIcon ? 'url("' + keyIcon + '")' : 'none');
-      document.documentElement.classList.toggle('has-keyboard-icon', !!keyIcon);
-    }
     button.setAttribute('aria-keyshortcuts', keyLabel);
     byId('story-skip-key').textContent = keyLabel;
     byId('clicker-setting-key').textContent = keyLabel;
+    byId('clicker-input-key').textContent = keyLabel;
     renderClickerLabels();
     byId('clicker-key').value = keyLabel;
     byId('clicker-enabled').checked = !!state.enabled;
@@ -1413,19 +1454,57 @@
     });
   }
 
+  function setUpdateDialogMode(dialog, progress) {
+    dialog.dataset.kind = progress ? 'app-update-progress' : 'app-update';
+    byId('update-dialog-kicker').hidden = progress;
+    byId('btn-update-download').hidden = progress;
+    byId('btn-update-later').hidden = progress;
+    byId('btn-update-progress-close').hidden = !progress;
+    if (!progress) byId('update-dialog-progress').hidden = true;
+  }
+
   function showUpdatePrompt(release) {
     release = release || {};
     var dialog = byId('update-dialog');
+    setUpdateDialogMode(dialog, false);
     byId('update-dialog-title').textContent = release.title || t('nextUpdate');
+    byId('update-dialog-version').hidden = false;
     byId('update-dialog-version').textContent = release.displayVersion || release.version || '';
     byId('update-dialog-notes').textContent = String(release.notes || '').trim() ? release.notes : t('updateNotesEmpty');
     if (!dialog.open) dialog.showModal();
     setTimeout(function () { byId('btn-update-download').focus(); }, 0);
   }
 
+  function showUpdateProgressFallback(state) {
+    var dialog = byId('update-dialog');
+    if (!state) {
+      if (dialog.open && dialog.dataset.kind === 'app-update-progress') dialog.close();
+      return;
+    }
+    if (dialog.dataset.kind !== 'app-update-progress') setUpdateDialogMode(dialog, true);
+    byId('update-dialog-title').textContent = state.title;
+    byId('update-dialog-version').textContent = state.date;
+    byId('update-dialog-version').hidden = !state.date;
+    byId('update-dialog-notes').textContent = state.body;
+    var progress = byId('update-dialog-progress');
+    progress.hidden = state.progress === undefined;
+    if (Number.isFinite(state.progress)) progress.value = state.progress;
+    else progress.removeAttribute('value');
+    var close = byId('btn-update-progress-close');
+    close.textContent = state.closeLabel;
+    if (!dialog.open) {
+      dialog.showModal();
+      close.focus();
+    }
+  }
+
   function respondToUpdatePrompt(action) {
     var dialog = byId('update-dialog');
     if (!dialog.open) return;
+    if (dialog.dataset.kind === 'app-update-progress') {
+      api.invoke('update:hide-progress').catch(function (error) { setRuntime(errorText(error), true); });
+      return;
+    }
     dialog.close();
     api.invoke('update:respond', action).catch(function (error) {
       setRuntime(errorText(error), true);
@@ -1554,6 +1633,9 @@
   byId('btn-update-later').addEventListener('click', function () {
     respondToUpdatePrompt('later');
   });
+  byId('btn-update-progress-close').addEventListener('click', function () {
+    respondToUpdatePrompt('later');
+  });
   byId('update-dialog').addEventListener('cancel', function (event) {
     event.preventDefault();
     respondToUpdatePrompt('later');
@@ -1662,12 +1744,14 @@
   api.on('telemetry:state', renderTelemetryState);
   api.on('update:state', updateUpdateState);
   api.on('update:prompt', showUpdatePrompt);
+  api.on('update:progress', showUpdateProgressFallback);
   api.on('clicker:state', function (state) { renderClicker(state); });
   api.on('audio:state', renderAudioState);
   installClickerControls();
   api.invoke('audio:state').then(renderAudioState).catch(function (error) { setRuntime(errorText(error), true); });
 
   var configTask = api.invoke('config:get');
+  installAppearanceSettings(configTask);
   installProxySettings(configTask);
   configTask.then(function (config) {
     renderClicker(config.clicker, true);

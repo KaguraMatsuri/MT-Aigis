@@ -1,5 +1,6 @@
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
+const { EventEmitter } = require('node:events');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -45,13 +46,15 @@ function fixture(t) {
     URL, Buffer, Readable, pipeline, crypto, fs, path, os, AbortController, AbortSignal, Date,
     ...helpers,
     UPDATE_MANIFEST_URL: manifestUrl, GITHUB_RELEASE_API_URL: releaseUrl, CHROME_UA: 'fixture',
-    updateState: {}, updateMessage: null, updateDownloadTask: null, updatePrompt: null, overlayState: null, overlayReady: null,
+    updateState: {}, updateMessage: null, updateDownloadTask: null, updatePrompt: null, updateProgressFallback: false,
+    overlayState: null, overlayReady: null,
     miniWindowMode: null, miniWindowTask: null, gameBackgroundActivity: null,
     gameViewFallbackHidden: false, gameViewAttached: true, sidebarTransitionActive: false,
     sidebarCollapsed: false, layoutPresentationTimer: null, quitAfterFlush: false,
     clickerWarningAbort: null, currentConfig: { view: { sidebarCollapsed: false }, session: { cookies: [] } },
     effectiveLanguage: () => 'en', appText: key => key, waitForTelemetryConsent: async () => true,
     ensureOverlayView: async () => true, applyOverlayBounds: () => true, syncGameClicker: async () => {},
+    applyPreferredAppearance() {},
     syncGameViewVisibility() {}, stopGameClicker() {}, stopAnonymousUsageForWindow() {},
     resolveTelemetryConsentWaiters() {}, resetGameContent() {}, cancelSidebarTransition() {},
     async flushDebugLog() { events.push({ channel: 'logs-flushed' }); },
@@ -102,12 +105,34 @@ function fixture(t) {
   vm.runInContext(section(main, 'function normalizeOverlayState(', 'function applyOverlayBounds(') +
     section(main, 'async function showOverlay(', 'function updateLayout('), context);
   vm.runInContext(section(main, "ipcMain.handle('native-overlay:open',", "ipcMain.handle('native-overlay:clicker-respond',"), context);
+  vm.runInContext(section(main, "ipcMain.handle('update:check',", 'function writeClipboardText('), context);
   const closed = main.match(/mainWindow\.on\('closed', \(\) => \{([\s\S]*?)\n  \}\);/);
   assert.ok(closed);
   vm.runInContext(`function closeHandler() {${closed[1]}}\n` +
     section(main, 'async function flushSessionData(', 'async function restoreAuthCookies(') +
     main.slice(main.indexOf("app.on('before-quit',")), context);
   return { context, root, counts, events, timers, handlers, listeners };
+}
+
+function useNativeOverlayLifecycle({ context, events }) {
+  const removed = [];
+  context.mainWindow.contentView.removeChildView = view => removed.push(view);
+  context.__dirname = path.join(__dirname, '..');
+  context.overlayView = null;
+  context.WebContentsView = class {
+    constructor() {
+      let destroyed = false;
+      this.webContents = Object.assign(new EventEmitter(), {
+        id: 2, isDestroyed: () => destroyed, focus() {}, setWindowOpenHandler() {}, async loadFile() {},
+        send(channel, value) { events.push({ channel, value }); },
+        close() { destroyed = true; this.emit('destroyed'); },
+      });
+    }
+    setBackgroundColor() {}
+    setVisible() {}
+  };
+  vm.runInContext(section(main, 'function ensureOverlayView(', 'async function showOverlay('), context);
+  return removed;
 }
 
 test('keeps the update prompt when a previously opened news request returns late', async t => {
@@ -150,6 +175,205 @@ test('prevents an already loading news overlay from reclaiming the update prompt
   assert.equal(c.overlayState.kind, 'app-update');
   ready.resolve(true); assert.equal(await news, false); assert.equal(c.overlayState.kind, 'app-update');
   c.resolveUpdatePrompt('later'); await pending;
+});
+
+test('shows download progress and verification in the update overlay before opening the installer', async t => {
+  const h = fixture(t), c = h.context, fetch = c.fetch, gate = deferred();
+  c.fetch = async url => {
+    if (url !== manifestUrl && url !== releaseUrl) await gate.promise;
+    return fetch(url);
+  };
+  const pending = c.checkForUpdates();
+  await turn();
+  assert.equal(h.handlers.get('native-overlay:update-respond')({ sender: { id: 2 } }, 'install'), true);
+  await turn();
+  assert.equal(c.overlayState.kind, 'app-update-progress');
+  assert.equal(c.overlayState.body, 'updatePreparing');
+  assert.equal(c.overlayState.progress, null);
+  assert.equal(await c.showOverlay({ kind: 'game-news' }), false);
+  assert.equal(h.handlers.get('native-overlay:open')({ sender: { id: 1 } }, { kind: 'app-update-progress' }), false);
+  gate.resolve();
+  assert.equal((await pending).status, 'opened');
+  const stages = h.events.filter(event => event.channel === 'native-overlay:state' && event.value.kind === 'app-update-progress').map(event => event.value);
+  assert.deepEqual(stages.map(state => [state.body, state.progress]), [
+    ['updatePreparing', null],
+    ['updateDownloadingPercent', 99],
+    ['updateVerifying', null],
+    ['updateOpening', 100],
+    ['updateOpened', 100],
+  ]);
+  assert.equal(h.counts.download, 1);
+});
+
+test('can hide the progress overlay while the same download finishes', async t => {
+  const h = fixture(t), c = h.context, fetch = c.fetch, gate = deferred();
+  c.fetch = async url => {
+    if (url !== manifestUrl && url !== releaseUrl) await gate.promise;
+    return fetch(url);
+  };
+  const pending = c.checkForUpdates();
+  await turn();
+  c.resolveUpdatePrompt('install');
+  await turn();
+  assert.equal(c.overlayState.kind, 'app-update-progress');
+  assert.equal(h.handlers.get('native-overlay:close')({ sender: { id: 2 } }), true);
+  assert.equal(c.overlayState, null);
+  assert.equal(c.checkForUpdates(), pending);
+  gate.resolve();
+  assert.equal((await pending).status, 'opened');
+  assert.equal(c.overlayState, null);
+  assert.equal(h.counts.download, 1);
+  assert.ok(h.events.some(event => event.channel === 'update:state' && event.value.status === 'verifying'));
+});
+
+test('uses the update notice and awaits confirmation before starting the development preview', async t => {
+  const h = fixture(t), c = h.context;
+  c.app.isPackaged = false;
+  c.app.commandLine = { hasSwitch: name => name === 'preview-update-progress' };
+  c.shell.openPath = () => assert.fail('Preview must not open an installer');
+  const pending = c.checkForUpdates();
+  assert.equal(c.updateState.status, 'checking');
+  assert.equal(c.overlayState, null);
+  h.timers[0].callback();
+  await turn();
+  assert.equal(c.overlayState.kind, 'app-update');
+  assert.equal(c.overlayState.title, 'updatePreviewOffer');
+  assert.equal(c.overlayState.date, 'v1.2.1');
+  assert.equal(c.overlayState.visitLabel, 'updatePromptDownload');
+  assert.equal(c.updateState.status, 'available');
+  assert.equal(h.timers.length, 1);
+  assert.equal(h.handlers.get('native-overlay:update-respond')({ sender: { id: 2 } }, 'install'), true);
+  await turn();
+  assert.equal(c.overlayState.title, 'updatePreviewTitle');
+  assert.equal(c.overlayState.body, 'updatePreparing');
+  for (let index = 1; index < 23; index++) {
+    h.timers[index].callback();
+    await turn();
+  }
+  assert.equal((await pending).status, 'preview-complete');
+  assert.equal(c.overlayState.progress, 100);
+  assert.equal(c.overlayState.body, 'updatePreviewFinished');
+  assert.equal(c.overlayState.closeLabel, 'updateProgressClose');
+  assert.ok(h.events.some(event => event.value?.kind === 'app-update-progress' && event.value.progress === 50));
+  assert.equal(h.counts.manifest + h.counts.release + h.counts.download + h.counts.quit, 0);
+});
+
+test('postpones a preview update without starting download progress', async t => {
+  const h = fixture(t), c = h.context;
+  c.app.isPackaged = false;
+  c.app.commandLine = { hasSwitch: name => name === 'preview-update-progress' };
+  const pending = c.checkForUpdates();
+  h.timers[0].callback();
+  await turn();
+  assert.equal(h.handlers.get('native-overlay:update-respond')({ sender: { id: 2 } }, 'later'), true);
+  assert.equal((await pending).status, 'deferred');
+  assert.equal(c.overlayState, null);
+  assert.equal(h.timers.length, 1);
+  assert.equal(h.counts.manifest + h.counts.release + h.counts.download + h.counts.quit, 0);
+});
+
+test('continues into renderer progress when the native overlay fails to load', async t => {
+  const h = fixture(t), c = h.context, fetch = c.fetch, gate = deferred();
+  c.ensureOverlayView = async () => false;
+  c.fetch = async url => {
+    if (url !== manifestUrl && url !== releaseUrl) await gate.promise;
+    return fetch(url);
+  };
+  const pending = c.checkForUpdates();
+  await turn();
+  assert.equal(c.updatePrompt.surface, 'renderer');
+  assert.equal(h.handlers.get('update:respond')({ sender: { id: 1 } }, 'install'), true);
+  await turn();
+  assert.equal(c.gameViewFallbackHidden, true);
+  assert.equal(await c.showOverlay({ kind: 'game-news' }), false);
+  assert.equal(h.events.filter(event => event.channel === 'update:progress').at(-1).value.body, 'updatePreparing');
+  gate.resolve();
+  assert.equal((await pending).status, 'opened');
+  const progress = h.events.filter(event => event.channel === 'update:progress').map(event => event.value);
+  assert.deepEqual(progress.map(state => [state.body, state.progress]), [
+    ['updatePreparing', null],
+    ['updateDownloadingPercent', 99],
+    ['updateVerifying', null],
+    ['updateOpening', 100],
+    ['updateOpened', 100],
+  ]);
+  assert.equal(h.handlers.get('update:hide-progress')({ sender: { id: 2 } }), false);
+  assert.equal(h.handlers.get('update:hide-progress')({ sender: { id: 1 } }), true);
+  assert.equal(c.gameViewFallbackHidden, false);
+  assert.equal(h.events.filter(event => event.channel === 'update:progress').at(-1).value, null);
+});
+
+test('transfers active progress to the main window when the native renderer exits', async t => {
+  const h = fixture(t), c = h.context, fetch = c.fetch, gate = deferred();
+  const removed = useNativeOverlayLifecycle(h);
+  c.fetch = async url => {
+    if (url !== manifestUrl && url !== releaseUrl) await gate.promise;
+    return fetch(url);
+  };
+  const pending = c.checkForUpdates();
+  await turn();
+  assert.equal(c.resolveUpdatePrompt('install'), true);
+  await turn();
+  assert.equal(c.overlayState.kind, 'app-update-progress');
+  const view = c.overlayView;
+  view.webContents.emit('render-process-gone');
+  assert.deepEqual(removed, [view]);
+  assert.equal(c.overlayView, null);
+  assert.equal(c.gameViewFallbackHidden, true);
+  gate.resolve();
+  assert.equal((await pending).status, 'opened');
+  const progress = h.events.filter(event => event.channel === 'update:progress').map(event => event.value);
+  assert.deepEqual(progress.map(state => [state.body, state.progress]), [
+    ['updatePreparing', null],
+    ['updateDownloadingPercent', 99],
+    ['updateVerifying', null],
+    ['updateOpening', 100],
+    ['updateOpened', 100],
+  ]);
+  assert.equal(h.counts.download, 1);
+});
+
+test('cleans up a destroyed native overlay without reopening hidden download progress', async t => {
+  const h = fixture(t), c = h.context, fetch = c.fetch, gate = deferred();
+  const removed = useNativeOverlayLifecycle(h);
+  c.fetch = async url => {
+    if (url !== manifestUrl && url !== releaseUrl) await gate.promise;
+    return fetch(url);
+  };
+  const pending = c.checkForUpdates();
+  await turn();
+  assert.equal(c.resolveUpdatePrompt('install'), true);
+  await turn();
+  const view = c.overlayView;
+  assert.equal(h.handlers.get('native-overlay:close')({ sender: { id: 2 } }), true);
+  view.webContents.close();
+  assert.deepEqual(removed, [view]);
+  assert.equal(c.overlayView, null);
+  gate.resolve();
+  assert.equal((await pending).status, 'opened');
+  assert.equal(c.gameViewFallbackHidden, false);
+  assert.equal(h.events.some(event => event.channel === 'update:progress'), false);
+});
+
+test('can hide the renderer progress during a simulated download', async t => {
+  const h = fixture(t), c = h.context;
+  c.app.isPackaged = false;
+  c.app.commandLine = { hasSwitch: name => name === 'preview-update-progress' };
+  c.ensureOverlayView = async () => false;
+  const pending = c.checkForUpdates();
+  h.timers[0].callback();
+  await turn();
+  assert.equal(h.handlers.get('update:respond')({ sender: { id: 1 } }, 'install'), true);
+  await turn();
+  assert.equal(h.events.filter(event => event.channel === 'update:progress').at(-1).value.title, 'updatePreviewTitle');
+  assert.equal(h.handlers.get('update:hide-progress')({ sender: { id: 1 } }), true);
+  for (let index = 1; index < 23; index++) {
+    h.timers[index].callback();
+    await turn();
+  }
+  assert.equal((await pending).status, 'preview-complete');
+  assert.deepEqual(h.events.filter(event => event.channel === 'update:progress').map(event => event.value?.body || null), ['updatePreparing', null]);
+  assert.equal(h.counts.manifest + h.counts.release + h.counts.download + h.counts.quit, 0);
 });
 
 test('locks the selected download to its version even if latest changes before confirmation', async t => {
@@ -264,6 +488,10 @@ test('keeps the application running after installer open failure and permits a f
   const h = fixture(t), c = h.context;
   c.showUpdateNotification = async () => 'install'; c.shell.openPath = async () => 'fixture open failure';
   assert.equal((await c.checkForUpdates()).status, 'error');
+  assert.equal(c.overlayState.kind, 'app-update-progress');
+  assert.equal(c.overlayState.body, 'updateFailed');
+  assert.equal(c.overlayState.progress, undefined);
+  assert.equal(c.overlayState.closeLabel, 'updateProgressClose');
   assert.equal(h.counts.close, 0); assert.equal(h.counts.quit, 0); assert.equal(c.updateDownloadTask, null);
   assert.ok(!h.timers.some(timer => timer.delay === 600));
   c.shell.openPath = async () => '';
