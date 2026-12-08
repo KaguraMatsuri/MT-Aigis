@@ -634,8 +634,8 @@ function setUpdateState(status, messageKey, extra = {}, values = {}) {
   sendToRenderer('update:state', updateState);
   if (overlayState?.kind === 'app-update-progress') {
     const progress = updateProgressOverlayState();
-    if (progress) updateOverlay(progress);
-    else closeOverlay();
+    if (!progress) closeOverlay();
+    else if (!updateOverlay(progress)) recoverUpdateProgress(overlayView);
   } else if (updateProgressFallback) {
     const progress = updateProgressOverlayState();
     if (progress) sendToRenderer('update:progress', progress);
@@ -674,15 +674,35 @@ function showUpdateProgress() {
     const progress = updateProgressOverlayState();
     if (opened) {
       if (overlayState?.kind !== 'app-update-progress' || updateState === initialState) return;
-      if (progress) updateOverlay(progress);
-      else closeOverlay();
-    } else if (progress && !miniWindowMode) {
-      updateProgressFallback = true;
-      gameViewFallbackHidden = true;
-      syncGameViewVisibility();
-      sendToRenderer('update:progress', progress);
+      if (!progress) closeOverlay();
+      else if (!updateOverlay(progress)) recoverUpdateProgress(overlayView);
+    } else if (!miniWindowMode) {
+      showUpdateProgressFallback(progress);
     }
   }).catch(reportError);
+}
+
+function showUpdateProgressFallback(progress) {
+  if (!progress) return;
+  updateProgressFallback = true;
+  gameViewFallbackHidden = true;
+  syncGameViewVisibility();
+  sendToRenderer('update:progress', progress);
+}
+
+function recoverUpdateProgress(view) {
+  if (view !== overlayView || !mainWindow || mainWindow.isDestroyed()) return;
+  const wasShowingProgress = overlayState?.kind === 'app-update-progress';
+  if (overlayState && !wasShowingProgress) return;
+  overlayState = null;
+  overlayView = null;
+  overlayReady = null;
+  if (view) {
+    const contents = view.webContents;
+    mainWindow.contentView.removeChildView(view);
+    if (contents && !contents.isDestroyed()) contents.close();
+  }
+  if (wasShowingProgress) showUpdateProgressFallback(updateProgressOverlayState());
 }
 
 function closeUpdateProgressFallback() {
@@ -1789,9 +1809,13 @@ function ensureOverlayView() {
   mainWindow.contentView.addChildView(overlayView);
   applyOverlayBounds();
   overlayView.setVisible(false);
-  overlayView.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-  overlayView.webContents.on('will-navigate', (event) => event.preventDefault());
-  overlayReady = overlayView.webContents
+  const view = overlayView;
+  const contents = view.webContents;
+  contents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  contents.on('will-navigate', (event) => event.preventDefault());
+  contents.on('render-process-gone', () => recoverUpdateProgress(view));
+  contents.once('destroyed', () => recoverUpdateProgress(view));
+  overlayReady = contents
     .loadFile(path.join(__dirname, 'ui', 'native-overlay.html'))
     .then(() => true)
     .catch((error) => {
@@ -1810,18 +1834,20 @@ async function showOverlay(payload, signal) {
   if (blockedByUpdate()) return false;
   if (nextState.kind !== 'clicker-consent' && clickerWarningAbort) clickerWarningAbort.abort();
   stopGameClicker();
-  const ready = await ensureOverlayView();
-  if (!ready || !mainWindow || mainWindow.isDestroyed() ||
-    !overlayView || overlayView.webContents.isDestroyed() || signal?.aborted) return false;
+  const owner = mainWindow;
+  const ready = ensureOverlayView();
+  const view = overlayView;
+  if (!(await ready) || mainWindow !== owner || owner.isDestroyed() ||
+    !view || view !== overlayView || view.webContents.isDestroyed() || signal?.aborted) return false;
   if (blockedByUpdate()) return false;
   if (overlayState && overlayState.kind !== nextState.kind) {
     sendToRenderer('native-overlay:closed', { kind: overlayState.kind });
   }
   overlayState = nextState;
   applyOverlayBounds();
-  overlayView.setVisible(true);
-  overlayView.webContents.send('native-overlay:state', overlayState);
-  if (!miniWindowMode || mainWindow.isFocused()) overlayView.webContents.focus();
+  view.setVisible(true);
+  view.webContents.send('native-overlay:state', overlayState);
+  if (!miniWindowMode || owner.isFocused()) view.webContents.focus();
   await syncGameClicker();
   return true;
 }
@@ -1839,8 +1865,8 @@ function closeOverlay() {
   if (!mainWindow || mainWindow.isDestroyed() || !overlayView) return false;
   const kind = overlayState && overlayState.kind;
   if (kind === 'app-update' && updatePrompt) return resolveUpdatePrompt('later');
-  overlayView.setVisible(false);
   overlayState = null;
+  overlayView.setVisible(false);
   sendToRenderer('native-overlay:closed', { kind });
   if (!miniWindowMode) mainWindow.webContents.focus();
   else if (mainWindow.isFocused()) gameView?.webContents.focus();

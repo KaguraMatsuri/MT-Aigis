@@ -1,5 +1,6 @@
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
+const { EventEmitter } = require('node:events');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -111,6 +112,27 @@ function fixture(t) {
     section(main, 'async function flushSessionData(', 'async function restoreAuthCookies(') +
     main.slice(main.indexOf("app.on('before-quit',")), context);
   return { context, root, counts, events, timers, handlers, listeners };
+}
+
+function useNativeOverlayLifecycle({ context, events }) {
+  const removed = [];
+  context.mainWindow.contentView.removeChildView = view => removed.push(view);
+  context.__dirname = path.join(__dirname, '..');
+  context.overlayView = null;
+  context.WebContentsView = class {
+    constructor() {
+      let destroyed = false;
+      this.webContents = Object.assign(new EventEmitter(), {
+        id: 2, isDestroyed: () => destroyed, focus() {}, setWindowOpenHandler() {}, async loadFile() {},
+        send(channel, value) { events.push({ channel, value }); },
+        close() { destroyed = true; this.emit('destroyed'); },
+      });
+    }
+    setBackgroundColor() {}
+    setVisible() {}
+  };
+  vm.runInContext(section(main, 'function ensureOverlayView(', 'async function showOverlay('), context);
+  return removed;
 }
 
 test('keeps the update prompt when a previously opened news request returns late', async t => {
@@ -279,6 +301,58 @@ test('continues into renderer progress when the native overlay fails to load', a
   assert.equal(h.handlers.get('update:hide-progress')({ sender: { id: 1 } }), true);
   assert.equal(c.gameViewFallbackHidden, false);
   assert.equal(h.events.filter(event => event.channel === 'update:progress').at(-1).value, null);
+});
+
+test('transfers active progress to the main window when the native renderer exits', async t => {
+  const h = fixture(t), c = h.context, fetch = c.fetch, gate = deferred();
+  const removed = useNativeOverlayLifecycle(h);
+  c.fetch = async url => {
+    if (url !== manifestUrl && url !== releaseUrl) await gate.promise;
+    return fetch(url);
+  };
+  const pending = c.checkForUpdates();
+  await turn();
+  assert.equal(c.resolveUpdatePrompt('install'), true);
+  await turn();
+  assert.equal(c.overlayState.kind, 'app-update-progress');
+  const view = c.overlayView;
+  view.webContents.emit('render-process-gone');
+  assert.deepEqual(removed, [view]);
+  assert.equal(c.overlayView, null);
+  assert.equal(c.gameViewFallbackHidden, true);
+  gate.resolve();
+  assert.equal((await pending).status, 'opened');
+  const progress = h.events.filter(event => event.channel === 'update:progress').map(event => event.value);
+  assert.deepEqual(progress.map(state => [state.body, state.progress]), [
+    ['updatePreparing', null],
+    ['updateDownloadingPercent', 99],
+    ['updateVerifying', null],
+    ['updateOpening', 100],
+    ['updateOpened', 100],
+  ]);
+  assert.equal(h.counts.download, 1);
+});
+
+test('cleans up a destroyed native overlay without reopening hidden download progress', async t => {
+  const h = fixture(t), c = h.context, fetch = c.fetch, gate = deferred();
+  const removed = useNativeOverlayLifecycle(h);
+  c.fetch = async url => {
+    if (url !== manifestUrl && url !== releaseUrl) await gate.promise;
+    return fetch(url);
+  };
+  const pending = c.checkForUpdates();
+  await turn();
+  assert.equal(c.resolveUpdatePrompt('install'), true);
+  await turn();
+  const view = c.overlayView;
+  assert.equal(h.handlers.get('native-overlay:close')({ sender: { id: 2 } }), true);
+  view.webContents.close();
+  assert.deepEqual(removed, [view]);
+  assert.equal(c.overlayView, null);
+  gate.resolve();
+  assert.equal((await pending).status, 'opened');
+  assert.equal(c.gameViewFallbackHidden, false);
+  assert.equal(h.events.some(event => event.channel === 'update:progress'), false);
 });
 
 test('can hide the renderer progress during a simulated download', async t => {
