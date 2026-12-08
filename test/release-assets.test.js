@@ -140,6 +140,11 @@ test('generates the macOS update manifest without an electron-updater runtime de
 
 test('publishes only a complete release for the package-matched tag', () => {
   const releaseWorkflow = read('.github/workflows/release.yml');
+  const { version } = JSON.parse(read('package.json'));
+  const releaseNotes = read(`.github/release-notes/v${version}.md`);
+  for (const heading of ['## 中文', '## 繁體中文', '## English']) {
+    assert.ok(releaseNotes.split(/\r?\n/).includes(heading), `Release notes are missing ${heading}`);
+  }
   const createDraft = 'gh api --method POST "repos/${GITHUB_REPOSITORY}/releases"';
   const uploadAssets = 'gh release upload "$GITHUB_REF_NAME"';
   const archiveArtifacts = 'uses: actions/upload-artifact@v4';
