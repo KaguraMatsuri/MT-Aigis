@@ -1206,14 +1206,18 @@ body.sidebar-collapsed .game-actions {
 }
 
 .clicker-keycap {
-  display: inline-grid;
-  place-items: center;
-  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
   min-inline-size: 16px;
   block-size: 16px;
-  padding-inline: 3px;
-  border: 1px solid currentColor;
-  border-radius: 3px;
+  padding-inline: 0.5em;
+  border: 1px solid color-mix(in srgb, var(--text) 20%, transparent);
+  border-block-end-width: 2px;
+  border-radius: 4px;
+  color: var(--text);
+  background: var(--chrome-surface);
   font: 600 10px/1 "SF Mono", Menlo, monospace;
   pointer-events: none;
 }
