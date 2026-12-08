@@ -1389,7 +1389,7 @@ body.sidebar-collapsed .game-actions {
   min-height: 44px;
 }
 
-#native-overlay-progress:not([hidden]) {
+.update-progress-bar:not([hidden]) {
   display: block;
   width: calc(100% - 48px);
   height: 8px;
@@ -1402,7 +1402,7 @@ body.sidebar-collapsed .game-actions {
   justify-items: end;
 }
 
-.update-dialog[data-kind="app-update-progress"] #native-overlay-close {
+.update-dialog[data-kind="app-update-progress"] .update-dialog-actions .control {
   padding-inline: 16px;
 }
 

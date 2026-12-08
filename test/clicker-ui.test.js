@@ -104,7 +104,7 @@ function native(options = {}, driver) {
     AUTHOR_NAME: 'fixture',
     mainWindow: window, miniWindowMode: null, gameView: view, currentConfig: defaultConfig(),
     gameContentReady: true, gameContentEpoch: 0, gameViewLoadingMasked: false,
-    gameViewFallbackHidden: false, overlayState: null, overlayView: overlay, gameClickerSource: clicker,
+    gameViewFallbackHidden: false, updateProgressFallback: false, overlayState: null, overlayView: overlay, gameClickerSource: clicker,
     clickerFrames: new Map(), clickerPointerHeld: false, clickerKeyHeld: false, clickerKeyActive: false, clickerKeySequence: 0,
     clickerWarningTask: null, clickerWarningAbort: null, clickerWarningRespond: null,
     normalizeZoomFactor() { return 1; }, normalizeScrollLevel() { return 5; },

@@ -358,15 +358,17 @@
     <div class="update-dialog-head">
       <span class="update-dialog-mark" aria-hidden="true">↑</span>
       <div>
-        <p class="update-dialog-kicker" data-i18n="nextUpdate">下个版本</p>
+        <p id="update-dialog-kicker" class="update-dialog-kicker" data-i18n="nextUpdate">下个版本</p>
         <h2 id="update-dialog-title">MT-Aigis</h2>
       </div>
       <span id="update-dialog-version" class="update-version">Seed</span>
     </div>
     <div id="update-dialog-notes" class="update-notes"></div>
+    <progress id="update-dialog-progress" class="update-progress-bar" max="100" aria-labelledby="update-dialog-title" hidden></progress>
     <div class="update-dialog-actions">
       <button id="btn-update-later" class="control" type="button" data-i18n="updateLater">稍后</button>
       <button id="btn-update-download" class="control primary" type="button" data-i18n="downloadUpdate">下载更新</button>
+      <button id="btn-update-progress-close" class="control" type="button" hidden></button>
     </div>
   </dialog>
 

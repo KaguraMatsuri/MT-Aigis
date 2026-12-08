@@ -377,6 +377,7 @@ let updateState = {
 let updateMessage = null;
 let updateDownloadTask = null;
 let updatePrompt = null;
+let updateProgressFallback = false;
 let telemetryStartFallbackTimer = null;
 const telemetryConsentWaiters = new Set();
 let gameNewsCache = { items: [], fetchedAt: 0 };
@@ -635,6 +636,10 @@ function setUpdateState(status, messageKey, extra = {}, values = {}) {
     const progress = updateProgressOverlayState();
     if (progress) updateOverlay(progress);
     else closeOverlay();
+  } else if (updateProgressFallback) {
+    const progress = updateProgressOverlayState();
+    if (progress) sendToRenderer('update:progress', progress);
+    else closeUpdateProgressFallback();
   }
   debugLog('update-state', updateState);
 }
@@ -658,15 +663,35 @@ function updateProgressOverlayState() {
 }
 
 function showUpdateProgress() {
+  const owner = mainWindow;
   const initialState = updateState;
-  showOverlay(updateProgressOverlayState()).then((opened) => {
-    if (!opened || overlayState?.kind !== 'app-update-progress' || updateState === initialState) return;
+  const reportError = (error) => debugLog('update-overlay-error', error && error.message ? error.message : String(error));
+  showOverlay(updateProgressOverlayState()).catch((error) => {
+    reportError(error);
+    return false;
+  }).then((opened) => {
+    if (!owner || mainWindow !== owner || owner.isDestroyed()) return;
     const progress = updateProgressOverlayState();
-    if (progress) updateOverlay(progress);
-    else closeOverlay();
-  }).catch((error) => {
-    debugLog('update-overlay-error', error && error.message ? error.message : String(error));
-  });
+    if (opened) {
+      if (overlayState?.kind !== 'app-update-progress' || updateState === initialState) return;
+      if (progress) updateOverlay(progress);
+      else closeOverlay();
+    } else if (progress && !miniWindowMode) {
+      updateProgressFallback = true;
+      gameViewFallbackHidden = true;
+      syncGameViewVisibility();
+      sendToRenderer('update:progress', progress);
+    }
+  }).catch(reportError);
+}
+
+function closeUpdateProgressFallback() {
+  if (!updateProgressFallback) return false;
+  updateProgressFallback = false;
+  sendToRenderer('update:progress', null);
+  gameViewFallbackHidden = false;
+  syncGameViewVisibility();
+  return true;
 }
 
 function updateErrorMessageKey(error, phase = 'checking') {
@@ -946,7 +971,6 @@ async function downloadUpdateDmg(manifest) {
       throw new Error('update checksum mismatch');
     }
     fs.renameSync(tempPath, finalPath);
-    setUpdateState('downloading', 'updateDownloadingPercent', { version }, { percent: 100 });
     return finalPath;
   } catch (error) {
     controller.abort();
@@ -1160,6 +1184,7 @@ function createWindow() {
       updatePrompt.resolve('later');
       updatePrompt = null;
     }
+    updateProgressFallback = false;
     if (gameView && !gameView.webContents.isDestroyed()) {
       gameView.webContents.close();
     }
@@ -1780,15 +1805,15 @@ async function showOverlay(payload, signal) {
   if (!mainWindow || mainWindow.isDestroyed() || signal?.aborted) return false;
   const nextState = normalizeOverlayState(payload, null);
   if (!nextState) return false;
-  if (!isUpdateOverlay(nextState.kind) &&
-    (isUpdateOverlay(overlayState?.kind) || (gameViewFallbackHidden && updatePrompt))) return false;
+  const blockedByUpdate = () => !isUpdateOverlay(nextState.kind) &&
+    (isUpdateOverlay(overlayState?.kind) || updateProgressFallback || (gameViewFallbackHidden && updatePrompt));
+  if (blockedByUpdate()) return false;
   if (nextState.kind !== 'clicker-consent' && clickerWarningAbort) clickerWarningAbort.abort();
   stopGameClicker();
   const ready = await ensureOverlayView();
   if (!ready || !mainWindow || mainWindow.isDestroyed() ||
     !overlayView || overlayView.webContents.isDestroyed() || signal?.aborted) return false;
-  if (!isUpdateOverlay(nextState.kind) &&
-    (isUpdateOverlay(overlayState?.kind) || (gameViewFallbackHidden && updatePrompt))) return false;
+  if (blockedByUpdate()) return false;
   if (overlayState && overlayState.kind !== nextState.kind) {
     sendToRenderer('native-overlay:closed', { kind: overlayState.kind });
   }
@@ -3411,6 +3436,11 @@ ipcMain.handle('update:respond', (event, action) => {
     !updatePrompt
   ) return false;
   return resolveUpdatePrompt(action);
+});
+
+ipcMain.handle('update:hide-progress', (event) => {
+  if (!mainWindow || mainWindow.isDestroyed() || event.sender.id !== mainWindow.webContents.id) return false;
+  return closeUpdateProgressFallback();
 });
 
 function writeClipboardText(text, clearPassword = false) {

@@ -27,6 +27,7 @@ function mainHarness(options = {}) {
     updateState: { status: 'idle', message: '', version: '', error: '' },
     updateMessage: null,
     overlayState: null,
+    updateProgressFallback: false,
     sendToRenderer(channel, state) { notifications.push({ channel, state }); },
     debugLog() {},
     app: {

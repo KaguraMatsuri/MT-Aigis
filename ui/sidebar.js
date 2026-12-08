@@ -1454,19 +1454,57 @@
     });
   }
 
+  function setUpdateDialogMode(dialog, progress) {
+    dialog.dataset.kind = progress ? 'app-update-progress' : 'app-update';
+    byId('update-dialog-kicker').hidden = progress;
+    byId('btn-update-download').hidden = progress;
+    byId('btn-update-later').hidden = progress;
+    byId('btn-update-progress-close').hidden = !progress;
+    if (!progress) byId('update-dialog-progress').hidden = true;
+  }
+
   function showUpdatePrompt(release) {
     release = release || {};
     var dialog = byId('update-dialog');
+    setUpdateDialogMode(dialog, false);
     byId('update-dialog-title').textContent = release.title || t('nextUpdate');
+    byId('update-dialog-version').hidden = false;
     byId('update-dialog-version').textContent = release.displayVersion || release.version || '';
     byId('update-dialog-notes').textContent = String(release.notes || '').trim() ? release.notes : t('updateNotesEmpty');
     if (!dialog.open) dialog.showModal();
     setTimeout(function () { byId('btn-update-download').focus(); }, 0);
   }
 
+  function showUpdateProgressFallback(state) {
+    var dialog = byId('update-dialog');
+    if (!state) {
+      if (dialog.open && dialog.dataset.kind === 'app-update-progress') dialog.close();
+      return;
+    }
+    if (dialog.dataset.kind !== 'app-update-progress') setUpdateDialogMode(dialog, true);
+    byId('update-dialog-title').textContent = state.title;
+    byId('update-dialog-version').textContent = state.date;
+    byId('update-dialog-version').hidden = !state.date;
+    byId('update-dialog-notes').textContent = state.body;
+    var progress = byId('update-dialog-progress');
+    progress.hidden = state.progress === undefined;
+    if (Number.isFinite(state.progress)) progress.value = state.progress;
+    else progress.removeAttribute('value');
+    var close = byId('btn-update-progress-close');
+    close.textContent = state.closeLabel;
+    if (!dialog.open) {
+      dialog.showModal();
+      close.focus();
+    }
+  }
+
   function respondToUpdatePrompt(action) {
     var dialog = byId('update-dialog');
     if (!dialog.open) return;
+    if (dialog.dataset.kind === 'app-update-progress') {
+      api.invoke('update:hide-progress').catch(function (error) { setRuntime(errorText(error), true); });
+      return;
+    }
     dialog.close();
     api.invoke('update:respond', action).catch(function (error) {
       setRuntime(errorText(error), true);
@@ -1595,6 +1633,9 @@
   byId('btn-update-later').addEventListener('click', function () {
     respondToUpdatePrompt('later');
   });
+  byId('btn-update-progress-close').addEventListener('click', function () {
+    respondToUpdatePrompt('later');
+  });
   byId('update-dialog').addEventListener('cancel', function (event) {
     event.preventDefault();
     respondToUpdatePrompt('later');
@@ -1703,6 +1744,7 @@
   api.on('telemetry:state', renderTelemetryState);
   api.on('update:state', updateUpdateState);
   api.on('update:prompt', showUpdatePrompt);
+  api.on('update:progress', showUpdateProgressFallback);
   api.on('clicker:state', function (state) { renderClicker(state); });
   api.on('audio:state', renderAudioState);
   installClickerControls();

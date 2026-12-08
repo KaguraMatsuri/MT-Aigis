@@ -90,7 +90,7 @@ function bufferedSource(count, chunk) {
   } });
 }
 
-test('bounds download buffering, throttles progress, and reaches 100 only after verified completion', async (t) => {
+test('bounds download buffering and throttles progress below 100 until the installer phase', async (t) => {
   const count = 1024;
   const chunk = Buffer.alloc(16 * 1024, 7);
   const digest = crypto.createHash('sha512');
@@ -100,8 +100,8 @@ test('bounds download buffering, throttles progress, and reaches 100 only after 
   assert.equal(h.writtenBytes, count * chunk.length);
   assert.ok(h.maximumBuffered <= 128 * 1024, h.maximumBuffered);
   assert.ok(h.states.length <= 12, h.states.length);
-  assert.equal(h.states.at(-1).percent, 100);
-  assert.ok(h.states.slice(0, -1).every(state => state.percent < 100));
+  assert.ok(h.states.length > 0);
+  assert.ok(h.states.every(state => state.percent < 100));
   assert.equal(h.renamed.length, 1);
   assert.equal(h.removed.length, 0);
   assert.ok(h.timers.every(timer => !timer.active));
