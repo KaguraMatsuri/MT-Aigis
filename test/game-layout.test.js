@@ -81,7 +81,7 @@ function game(width = 960, height = 660, options = {}) {
   const api = window.__MT_GAME_FOCUS__;
   api.configure({ contentReady: true, userScale: 1, gameSize: options.gameSize });
   return {
-    api, context, frame, time,
+    api, context, html, frame, time,
     resize(w, h) {
       if (window.innerWidth === w && window.innerHeight === h) return;
       window.innerWidth = w; window.innerHeight = h; resizeListeners.forEach(listener => listener());
@@ -91,6 +91,26 @@ function game(width = 960, height = 660, options = {}) {
     get scale() { return Number(frame.style.getPropertyValue('transform').match(/scale\(([^)]+)\)/)?.[1]); },
   };
 }
+
+test('changes the game backdrop without animating the game frame', () => {
+  for (const reducedMotion of [false, true]) {
+    const h = game(960, 660, { reducedMotion });
+    const transform = h.frame.style.getPropertyValue('transform');
+    assert.equal(h.html.style.getPropertyValue('transition'), 'none');
+
+    h.api.setTheme({ fill: '#f2f2f7' });
+    assert.equal(h.html.style.getPropertyValue('background'), '#f2f2f7');
+    assert.equal(h.html.style.getPropertyValue('transition'),
+      reducedMotion ? 'none' : 'background-color 140ms ease-out');
+    assert.equal(h.frame.style.getPropertyValue('transform'), transform);
+    assert.equal(h.frame.style.getPropertyValue('transition'), '');
+
+    h.api.restore();
+    assert.equal(h.html.style.getPropertyValue('transition'), '');
+    h.api.setTheme({ fill: '#101011' });
+    assert.equal(h.html.style.getPropertyValue('transition'), 'none');
+  }
+});
 
 function native(h, options = {}) {
   const handlers = new Map(), bounds = [], scripts = [];
@@ -128,7 +148,7 @@ function native(h, options = {}) {
     getZoomFactor() { return 1; }, gameFillColor() { return '#101011'; }, gameRingColor() { return 'rgba(255,255,255,0.16)'; },
     isGameUrl() { return true; }, debugLog() {}, sendToRenderer() {},
     store: { save() { saves++; if (options.saveError) throw options.saveError; } },
-    stopAnonymousUsageForWindow() {}, resolveTelemetryConsentWaiters() {},
+    stopAnonymousUsageForWindow() {}, resolveTelemetryConsentWaiters() {}, applyPreferredAppearance() {},
     ipcMain: { handle(name, callback) { handlers.set(name, callback); } },
   });
   vm.runInContext([

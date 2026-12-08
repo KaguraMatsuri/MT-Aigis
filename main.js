@@ -1000,6 +1000,7 @@ function createWindow() {
     mainWindow.show();
     mainWindow.focus();
   });
+  mainWindow.on('resize', applyPreferredAppearance);
   mainWindow.on('resize', updateLayout);
   mainWindow.on('enter-full-screen', applyPreferredAppearance);
   mainWindow.on('leave-full-screen', applyPreferredAppearance);

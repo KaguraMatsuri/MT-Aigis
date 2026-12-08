@@ -1,3 +1,9 @@
+@property --light-theme-mix {
+  syntax: "<percentage>";
+  inherits: true;
+  initial-value: 0%;
+}
+
 :root {
   color-scheme: dark light;
   --sidebar-width: 360px;
@@ -6,22 +12,23 @@
   --sidebar-transition-easing: cubic-bezier(0.4, 0, 0.2, 1);
   --top-bar-height: 48px;
   --bottom-bar-height: 52px;
-  --window: #101011;
-  --sidebar: #1c1c1e;
-  --chrome-surface: var(--sidebar);
-  --surface: #2c2c2e;
-  --surface-hover: #363638;
-  --surface-strong: #3a3a3c;
-  --line: rgba(255, 255, 255, 0.11);
-  --game-fill: #101011;
-  --text: #f5f5f7;
-  --muted: #a1a1a6;
-  --subtle: #737378;
-  --accent: #f2f2f7;
-  --accent-ink: #1c1c1e;
-  --success: #a9b7ac;
-  --danger: #dc9b9b;
-  --shadow: 0 8px 24px rgba(0, 0, 0, 0.16);
+  --light-theme-mix: 0%;
+  --window: color-mix(in srgb, #f2f2f7 var(--light-theme-mix), #101011);
+  --sidebar: color-mix(in srgb, rgba(246, 246, 248, 0.96) var(--light-theme-mix), #1c1c1e);
+  --chrome-surface: color-mix(in srgb, #f2f2f7 var(--light-theme-mix), #1c1c1e);
+  --surface: color-mix(in srgb, #fff var(--light-theme-mix), #2c2c2e);
+  --surface-hover: color-mix(in srgb, #f2f2f4 var(--light-theme-mix), #363638);
+  --surface-strong: color-mix(in srgb, #e9e9ed var(--light-theme-mix), #3a3a3c);
+  --line: color-mix(in srgb, rgba(60, 60, 67, 0.16) var(--light-theme-mix), rgba(255, 255, 255, 0.11));
+  --game-fill: var(--window);
+  --text: color-mix(in srgb, #1c1c1e var(--light-theme-mix), #f5f5f7);
+  --muted: color-mix(in srgb, #6e6e73 var(--light-theme-mix), #a1a1a6);
+  --subtle: color-mix(in srgb, #8e8e93 var(--light-theme-mix), #737378);
+  --accent: color-mix(in srgb, #3a3a3c var(--light-theme-mix), #f2f2f7);
+  --accent-ink: color-mix(in srgb, #fff var(--light-theme-mix), #1c1c1e);
+  --success: color-mix(in srgb, #607667 var(--light-theme-mix), #a9b7ac);
+  --danger: color-mix(in srgb, #a95454 var(--light-theme-mix), #dc9b9b);
+  --shadow: 0 8px 24px color-mix(in srgb, rgba(25, 25, 28, 0.06) var(--light-theme-mix), rgba(0, 0, 0, 0.16));
   --frame-control-background: color-mix(in srgb, var(--surface) 84%, var(--window));
   --frame-control-border: color-mix(in srgb, var(--line) 86%, transparent);
   --frame-control-shadow: 0 4px 14px rgba(0, 0, 0, 0.1);
@@ -29,22 +36,13 @@
 
 @media (prefers-color-scheme: light) {
   :root {
-    --window: #f2f2f7;
-    --sidebar: rgba(246, 246, 248, 0.96);
-    --chrome-surface: var(--window);
-    --surface: #fff;
-    --surface-hover: #f2f2f4;
-    --surface-strong: #e9e9ed;
-    --line: rgba(60, 60, 67, 0.16);
-    --game-fill: #f2f2f7;
-    --text: #1c1c1e;
-    --muted: #6e6e73;
-    --subtle: #8e8e93;
-    --accent: #3a3a3c;
-    --accent-ink: #fff;
-    --success: #607667;
-    --danger: #a95454;
-    --shadow: 0 8px 24px rgba(25, 25, 28, 0.06);
+    --light-theme-mix: 100%;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :root {
+    transition: --light-theme-mix 140ms ease-out;
   }
 }
 
@@ -233,10 +231,7 @@ body.sidebar-collapsed #game-loading-surface {
   overflow: hidden;
   background: var(--sidebar);
   border-left: 1px solid var(--line);
-  transition:
-    width var(--sidebar-transition-duration) var(--sidebar-transition-easing),
-    background-color var(--sidebar-transition-duration) ease,
-    border-color var(--sidebar-transition-duration) ease;
+  transition: width var(--sidebar-transition-duration) var(--sidebar-transition-easing);
 }
 
 #sidebar::before {

@@ -41,13 +41,14 @@ function harness() {
     section('function applyPreferredAppearance(', 'function configureAboutPanel('),
     section('function normalizeThemeSource(', 'function normalizeAudioVolume('),
     section("ipcMain.handle('appearance:set',", "ipcMain.handle('clicker:settings',"),
-    section("mainWindow.on('resize', updateLayout);", "mainWindow.on('blur',"),
+    section("mainWindow.on('resize', applyPreferredAppearance);", "mainWindow.on('blur',"),
   ].join('\n'), context);
   return {
     context,
     saved,
     change(settings, trusted = true) { return handlers.get('appearance:set')({ trusted }, settings); },
     fullscreen(value) { fullscreen = value; mainWindow.emit(value ? 'enter-full-screen' : 'leave-full-screen'); },
+    resize(value) { fullscreen = value; mainWindow.emit('resize'); },
     unhealthy() { healthy = false; },
     writeFailure() { writeFailure = true; },
   };
@@ -88,6 +89,20 @@ test('updates the fullscreen override immediately and keeps saved colors across 
   c.mainWindow = null;
   c.applyPreferredAppearance();
   assert.equal(c.nativeTheme.themeSource, 'light');
+});
+
+test('applies the fullscreen color when resize already reports fullscreen', () => {
+  const h = harness(), c = h.context;
+  h.change({ themeSource: 'light' });
+  h.resize(false);
+  assert.equal(c.nativeTheme.themeSource, 'light');
+  h.resize(true);
+  assert.equal(c.nativeTheme.themeSource, 'dark');
+  h.fullscreen(true);
+  assert.equal(c.nativeTheme.themeSource, 'dark');
+  h.fullscreen(false);
+  assert.equal(c.nativeTheme.themeSource, 'light');
+  assert.equal(h.saved.length, 1);
 });
 
 test('rejects invalid or untrusted appearance settings and applies changes only after saving', () => {
