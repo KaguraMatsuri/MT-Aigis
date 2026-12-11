@@ -244,8 +244,9 @@ jobs:
         run: |
           docker run --rm --volume "$PWD/packages:/packages:ro" "$IMAGE" bash -euc '
             if command -v pacman >/dev/null; then
-              pacman -Syu --noconfirm --needed desktop-file-utils
-              pacman -U --noconfirm /packages/*.pkg.tar.zst
+              # Docker already filters syscalls. The downloader cannot install a nested filter on every runner.
+              pacman -Syu --noconfirm --disable-sandbox-syscalls --needed desktop-file-utils
+              pacman -U --noconfirm --disable-sandbox-syscalls /packages/*.pkg.tar.zst
             else
               export DEBIAN_FRONTEND=noninteractive
               apt-get update
