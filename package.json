@@ -88,6 +88,7 @@
     "nsis": {
       "artifactName": "MT-Aigis-${version}-win-${arch}-setup.${ext}",
       "buildUniversalInstaller": false,
+      "installerLanguages": ["en_US", "zh_CN", "zh_TW", "ja_JP"],
       "oneClick": false,
       "perMachine": false,
       "include": "scripts/windows-installer.nsh"
