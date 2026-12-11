@@ -164,7 +164,7 @@ test('keeps the saved address outside app updates and clears the whole browsing 
   const main = fs.readFileSync(path.join(__dirname, '..', 'main.js'), 'utf8');
 
   assert.equal(defaultConfig().view.customUrl, '');
-  assert.match(main, /new SecureConfigStore\(path\.join\(USER_DATA, 'secure'\)\)/);
+  assert.match(main, /const directory = path\.join\(USER_DATA, 'secure'\);[\s\S]*?new SecureConfigStore\(directory, \{ keyProvider \}\)/);
   assert.match(main, /customUrl: normalizeCustomUrl\(source\.view && source\.view\.customUrl\) \|\| ''/);
   assert.match(main, /await session\.clearCache\(\)/);
   assert.match(main, /storages: \['serviceworkers', 'cachestorage', 'shadercache'\]/);

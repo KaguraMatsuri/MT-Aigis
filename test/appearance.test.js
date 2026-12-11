@@ -27,6 +27,7 @@ function harness() {
     nativeTheme: { themeSource: 'system' },
     mainWindow,
     updateLayout() {},
+    updateDesktopWindowMinimum() {},
     isWindowControlSender: event => event.trusted,
     store: {
       getStatus: () => ({ healthy }),

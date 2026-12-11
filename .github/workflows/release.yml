@@ -3,94 +3,89 @@ name: Release
 on:
   push:
     tags:
-      - "v*"
+      - 'v*'
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: release
   cancel-in-progress: false
 
 jobs:
-  macos:
-    runs-on: macos-15
+  metadata:
+    runs-on: ubuntu-24.04
+    outputs:
+      channel: ${{ steps.release.outputs.channel }}
+      version: ${{ steps.release.outputs.version }}
+      windows: ${{ steps.release.outputs.windows }}
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-
-      - name: Setup Node
-        uses: actions/setup-node@v4
+      - uses: actions/setup-node@v4
         with:
           node-version: 24
-          cache: npm
-
-      - name: Verify release tag matches package version
-        id: release_metadata
+      - name: Verify release tag and channel
+        id: release
         env:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           set -euo pipefail
-
-          if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" \
-            && ( "$GITHUB_REF_TYPE" != "tag" || "$GITHUB_REF_NAME" != v* ) ]]; then
-            echo "::error::workflow_dispatch must run from an existing v* tag, got ${GITHUB_REF_TYPE} '${GITHUB_REF_NAME}'."
+          if [[ "$GITHUB_REF_TYPE" != "tag" ]]; then
+            echo '::error::Run Release from an existing version tag.'
             exit 1
           fi
-
-          if [[ "$GITHUB_REF_TYPE" != "tag" || "$GITHUB_REF_NAME" != v* ]]; then
-            echo "::error::Release workflow requires a v* tag, got ${GITHUB_REF_TYPE} '${GITHUB_REF_NAME}'."
-            exit 1
-          fi
-
           git fetch --no-tags origin "+refs/heads/${DEFAULT_BRANCH}:refs/remotes/origin/${DEFAULT_BRANCH}"
           if ! git merge-base --is-ancestor "$GITHUB_SHA" "refs/remotes/origin/${DEFAULT_BRANCH}"; then
-            echo "::error::Release tag must point to a commit already contained in origin/${DEFAULT_BRANCH}."
+            echo '::error::The release tag must point to a commit contained in the default branch.'
             exit 1
           fi
-
-          package_version="$(node -p "require('./package.json').version")"
-          if [[ ! "$package_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "::error::Package version '${package_version}' is not a stable semantic version."
-            exit 1
-          fi
-          expected_tag="v${package_version}"
-          if [[ "$GITHUB_REF_NAME" != "$expected_tag" ]]; then
-            echo "::error::Release tag '${GITHUB_REF_NAME}' does not match package version '${package_version}' (expected '${expected_tag}')."
-            exit 1
-          fi
-
-          release_notes_path=".github/release-notes/${GITHUB_REF_NAME}.md"
-          if [[ ! -f "$release_notes_path" ]]; then
-            echo "::error::Missing bilingual release notes: ${release_notes_path}."
-            exit 1
-          fi
-          for heading in "## 中文" "## 繁體中文" "## English"; do
-            if ! grep -Fqx "$heading" "$release_notes_path"; then
-              echo "::error::Release notes must contain a non-localized '${heading}' section heading."
+          version="$(node -p "require('./package.json').version")"
+          stable_tag="$(node -p "require('./lib/update-targets').releaseTag('win-x64', require('./package.json').version)")"
+          legacy_tag="$(node -p "require('./lib/update-targets').releaseTag('win-ia32', require('./package.json').version)")"
+          case "$GITHUB_REF_NAME" in
+            "$stable_tag")
+              channel=stable
+              windows='[{"arch":"x64","runner":"windows-2022"},{"arch":"arm64","runner":"windows-11-arm"}]'
+              ;;
+            "$legacy_tag")
+              node -e "if (!require('./lib/update-targets').legacyUpdatesAvailable()) process.exit(1)" || {
+                echo '::error::Windows x86 releases are archived after Electron 43 reaches end of support.'
+                exit 1
+              }
+              channel=legacy
+              windows='[{"arch":"ia32","runner":"windows-2022"}]'
+              ;;
+            *) echo '::error::The tag does not match the package version and release channel.'; exit 1 ;;
+          esac
+          notes=".github/release-notes/${GITHUB_REF_NAME}.md"
+          for heading in '## 中文' '## 繁體中文' '## English'; do
+            if ! grep -Fqx "$heading" "$notes"; then
+              echo "::error::${notes} must include '${heading}'."
               exit 1
             fi
           done
-          echo "RELEASE_NOTES_PATH=${release_notes_path}" >> "$GITHUB_ENV"
-          echo "PACKAGE_VERSION=${package_version}" >> "$GITHUB_ENV"
-          echo "version=${package_version}" >> "$GITHUB_OUTPUT"
+          {
+            echo "channel=$channel"
+            echo "version=$version"
+            echo "windows=$windows"
+          } >> "$GITHUB_OUTPUT"
 
-      - name: Install
-        run: npm ci
-
-      - name: Test
-        run: npm test
-
-      - name: Select Xcode
-        run: |
-          echo "/Applications/Xcode.app/Contents/Developer/usr/bin" >> "$GITHUB_PATH"
-          xcrun actool --version
-        env:
-          DEVELOPER_DIR: /Applications/Xcode.app/Contents/Developer
-
+  macos:
+    needs: metadata
+    if: needs.metadata.outputs.channel == 'stable'
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npm run test:desktop
       - name: Build macOS DMG and ZIP
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: false
@@ -98,189 +93,241 @@ jobs:
         run: >-
           npm run dist:mac -- --publish never -c.mac.icon=resources/icon.png
           -c.mac.identity=- -c.mac.notarize=false
-
-      - name: Make update manifest compatible with legacy clients
-        run: npm run release:manifest
-
-      - name: Verify release artifacts
+      - name: Verify and stage macOS release assets
         run: |
           set -euo pipefail
-          version="$(node -p "require('./package.json').version")"
+          npm run release:manifest
+          npm run release:verify
+          version='${{ needs.metadata.outputs.version }}'
           dmg="dist/MT-Aigis-${version}-arm64.dmg"
           zip="dist/MT-Aigis-${version}-arm64.zip"
-          npm run release:verify
           hdiutil verify "$dmg"
           unzip -tq "$zip"
-
           scratch="$(mktemp -d)"
           trap 'rm -rf "$scratch"' EXIT
           ditto -x -k "$zip" "$scratch/zip"
           codesign --verify --deep --strict "$scratch/zip/MT-Aigis.app"
-
           mkdir "$scratch/dmg"
-          hdiutil attach -readonly -nobrowse -mountpoint "$scratch/dmg" "$dmg"
-          dmg_signature_status=0
-          codesign --verify --deep --strict "$scratch/dmg/MT-Aigis.app" || dmg_signature_status=$?
-          hdiutil detach "$scratch/dmg"
-          exit "$dmg_signature_status"
-
-      - name: Create draft release
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
-        run: |
-          set -euo pipefail
-
-          find_release() {
-            gh api --paginate "repos/${GITHUB_REPOSITORY}/releases?per_page=100" \
-              --jq ".[] | select(.tag_name == \"${GITHUB_REF_NAME}\") | [.id, .draft, .prerelease] | @tsv"
-          }
-
-          git fetch --no-tags origin "+refs/heads/${DEFAULT_BRANCH}:refs/remotes/origin/${DEFAULT_BRANCH}"
-          if ! git merge-base --is-ancestor "$GITHUB_SHA" "refs/remotes/origin/${DEFAULT_BRANCH}"; then
-            echo "::error::Release tag is no longer contained in origin/${DEFAULT_BRANCH}; refusing to create a draft."
-            exit 1
-          fi
-
-          release_record="$(find_release)"
-          if [[ "$release_record" == *$'\n'* ]]; then
-            echo "::error::Multiple releases unexpectedly use tag '${GITHUB_REF_NAME}'."
-            exit 1
-          fi
-
-          if [[ -z "$release_record" ]]; then
-            release_record="$(gh api --method POST "repos/${GITHUB_REPOSITORY}/releases" \
-              -f "tag_name=${GITHUB_REF_NAME}" \
-              -f "target_commitish=${GITHUB_SHA}" \
-              -f "name=${GITHUB_REF_NAME#v}" \
-              -F "body=@${RELEASE_NOTES_PATH}" \
-              -F draft=true \
-              -F prerelease=false \
-              --jq '[.id, .draft, .prerelease] | @tsv')"
-          fi
-
-          if [[ "$release_record" == *$'\n'* ]]; then
-            echo "::error::Multiple releases unexpectedly use tag '${GITHUB_REF_NAME}'."
-            exit 1
-          fi
-          IFS=$'\t' read -r release_id release_is_draft release_is_prerelease <<< "$release_record"
-          if [[ ! "$release_id" =~ ^[0-9]+$ || "$release_is_draft" != "true" ]]; then
-            echo "::error::Release '${GITHUB_REF_NAME}' is already published or could not be resolved as a draft."
-            exit 1
-          fi
-
-          gh api --method PATCH "repos/${GITHUB_REPOSITORY}/releases/${release_id}" \
-            -f "tag_name=${GITHUB_REF_NAME}" \
-            -f "target_commitish=${GITHUB_SHA}" \
-            -F draft=true \
-            -F prerelease=false \
-            -f "name=${GITHUB_REF_NAME#v}" \
-            -F "body=@${RELEASE_NOTES_PATH}" \
-            --silent
-
-          release_state="$(gh api "repos/${GITHUB_REPOSITORY}/releases/${release_id}" --jq '[.draft, .prerelease] | @tsv')"
-          if [[ "$release_state" != $'true\tfalse' ]]; then
-            echo "::error::Release '${GITHUB_REF_NAME}' must remain a non-prerelease draft before asset upload."
-            exit 1
-          fi
-
-      - name: Upload release assets
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
-        run: |
-          set -euo pipefail
-
-          find_release() {
-            gh api --paginate "repos/${GITHUB_REPOSITORY}/releases?per_page=100" \
-              --jq ".[] | select(.tag_name == \"${GITHUB_REF_NAME}\") | [.id, .draft, .prerelease] | @tsv"
-          }
-
-          git fetch --no-tags origin "+refs/heads/${DEFAULT_BRANCH}:refs/remotes/origin/${DEFAULT_BRANCH}"
-          if ! git merge-base --is-ancestor "$GITHUB_SHA" "refs/remotes/origin/${DEFAULT_BRANCH}"; then
-            echo "::error::Release tag is no longer contained in origin/${DEFAULT_BRANCH}; refusing to upload assets."
-            exit 1
-          fi
-
-          release_record="$(find_release)"
-          if [[ "$release_record" == *$'\n'* ]]; then
-            echo "::error::Multiple releases unexpectedly use tag '${GITHUB_REF_NAME}'."
-            exit 1
-          fi
-          IFS=$'\t' read -r release_id release_is_draft release_is_prerelease <<< "$release_record"
-          if [[ ! "$release_id" =~ ^[0-9]+$ || "$release_is_draft" != "true" || "$release_is_prerelease" != "false" ]]; then
-            echo "::error::Release '${GITHUB_REF_NAME}' must still be a non-prerelease draft before asset upload."
-            exit 1
-          fi
-
-          dmg="dist/MT-Aigis-${PACKAGE_VERSION}-arm64.dmg"
-          zip="dist/MT-Aigis-${PACKAGE_VERSION}-arm64.zip"
-          gh release upload "$GITHUB_REF_NAME" \
-            "$dmg" \
-            "${dmg}.blockmap" \
-            "$zip" \
-            "${zip}.blockmap" \
-            dist/latest-mac.yml \
-            --clobber
-
-      - name: Upload dist artifacts
-        uses: actions/upload-artifact@v4
+          hdiutil attach "$dmg" -readonly -nobrowse -mountpoint "$scratch/dmg"
+          trap 'hdiutil detach "$scratch/dmg"; rm -rf "$scratch"' EXIT
+          codesign --verify --deep --strict "$scratch/dmg/MT-Aigis.app"
+          mkdir release
+          cp "$dmg" "$dmg.blockmap" "$zip" "$zip.blockmap" dist/latest-mac.yml release/
+      - uses: actions/upload-artifact@v4
         with:
-          name: MT-macos-arm64
-          path: |
-            dist/MT-Aigis-${{ steps.release_metadata.outputs.version }}-arm64.dmg
-            dist/MT-Aigis-${{ steps.release_metadata.outputs.version }}-arm64.dmg.blockmap
-            dist/MT-Aigis-${{ steps.release_metadata.outputs.version }}-arm64.zip
-            dist/MT-Aigis-${{ steps.release_metadata.outputs.version }}-arm64.zip.blockmap
-            dist/latest-mac.yml
+          name: release-mac-arm64
+          path: release/
           if-no-files-found: error
 
-      - name: Publish complete release
+  windows:
+    needs: metadata
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.metadata.outputs.windows) }}
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - name: Run the desktop smoke test on the native architecture
+        if: matrix.arch != 'ia32'
+        run: npm run test:desktop
+      - name: Build and sign Windows installer
+        env:
+          WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+          WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+        shell: pwsh
+        run: |
+          if (-not $env:WIN_CSC_LINK) { throw 'Windows release signing credentials are missing.' }
+          npm run dist:win:${{ matrix.arch }}
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Check architecture and signatures, then stage Windows release assets
+        shell: pwsh
+        run: |
+          $arch = '${{ matrix.arch }}'
+          $version = '${{ needs.metadata.outputs.version }}'
+          $directory = if ($arch -eq 'ia32') { 'dist/legacy' } else { 'dist' }
+          $installer = "MT-Aigis-$version-win-$arch-setup.exe"
+          $appExe = Get-ChildItem $directory -Filter 'MT-Aigis*.exe' -Recurse |
+            Where-Object { $_.Directory.Name -like '*-unpacked' }
+          if (@($appExe).Count -ne 1) { throw 'Expected exactly one unpacked Windows application.' }
+          $reader = [IO.BinaryReader]::new([IO.File]::OpenRead($appExe.FullName))
+          try {
+            $reader.BaseStream.Position = 0x3c
+            $reader.BaseStream.Position = $reader.ReadUInt32()
+            if ($reader.ReadUInt32() -ne 0x4550) { throw 'Missing Windows PE header.' }
+            $expected = @{ x64 = 0x8664; arm64 = 0xaa64; ia32 = 0x14c }
+            if ($reader.ReadUInt16() -ne $expected[$arch]) { throw 'Unexpected Windows executable architecture.' }
+          } finally { $reader.Dispose() }
+          $env:MT_AIGIS_TEST_INSTALLER = (Resolve-Path "$directory/$installer").Path
+          $env:MT_AIGIS_TEST_APP_EXE = $appExe.FullName
+          node -e "require('./lib/windows-installer').verifyWindowsInstaller(process.env.MT_AIGIS_TEST_INSTALLER, process.env.MT_AIGIS_TEST_APP_EXE).catch(e => {console.error(e.message); process.exitCode = 1})"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node scripts/desktop-release.js create $directory "win-$arch"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $files = node scripts/desktop-release.js verify-target $directory "win-$arch"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory -Path release | Out-Null
+          $files | ForEach-Object { Copy-Item -LiteralPath "$directory/$_" -Destination release/ }
+      - name: Test signed NSIS install and uninstall
+        shell: pwsh
+        run: |
+          $arch = '${{ matrix.arch }}'
+          $location = Join-Path $env:RUNNER_TEMP "mt-aigis-$arch"
+          $installer = Get-ChildItem release -Filter '*-setup.exe'
+          $started = Start-Process -FilePath $installer.FullName -ArgumentList '/S', '/currentuser', "/D=$location" -Wait -PassThru
+          if ($started.ExitCode -ne 0) { throw "NSIS install failed ($($started.ExitCode))." }
+          $installed = Get-ChildItem -LiteralPath $location -Filter 'MT-Aigis*.exe'
+          $uninstaller = Get-ChildItem -LiteralPath $location -Filter 'Uninstall *.exe'
+          if (@($installed).Count -ne 1 -or @($uninstaller).Count -ne 1) { throw 'NSIS install is incomplete.' }
+          $removed = Start-Process -FilePath $uninstaller.FullName -ArgumentList '/S' -Wait -PassThru
+          if ($removed.ExitCode -ne 0 -or (Test-Path -LiteralPath $installed.FullName)) { throw 'NSIS uninstall failed.' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-win-${{ matrix.arch }}
+          path: release/
+          if-no-files-found: error
+
+  linux:
+    needs: metadata
+    if: needs.metadata.outputs.channel == 'stable'
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: sudo apt-get update && sudo apt-get install -y binutils fakeroot zstd libarchive-tools xvfb xauth
+      - run: xvfb-run --auto-servernum npm run test:desktop
+      - run: npm run dist:linux
+      - name: Verify and stage Linux release assets
+        run: |
+          set -euo pipefail
+          version='${{ needs.metadata.outputs.version }}'
+          [[ "$(dpkg-deb -f "dist/MT-Aigis-${version}-linux-x64.deb" Architecture)" == amd64 ]]
+          bsdtar -xOf "dist/MT-Aigis-${version}-linux-x64.pkg.tar.zst" .PKGINFO | grep -Fx 'arch = x86_64'
+          mkdir release
+          for target in linux-x64-deb linux-x64-pacman; do
+            node scripts/desktop-release.js create dist "$target"
+            files="$(node scripts/desktop-release.js verify-target dist "$target")"
+            while IFS= read -r name; do cp "dist/$name" release/; done <<< "$files"
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-linux-x64
+          path: release/
+          if-no-files-found: error
+
+  linux-install:
+    needs: linux
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ['ubuntu:22.04', 'ubuntu:24.04', 'ubuntu:26.04', 'debian:12', 'debian:13', 'archlinux:latest']
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-linux-x64
+          path: packages
+      - name: Install using the distribution package manager
+        env:
+          IMAGE: ${{ matrix.image }}
+        run: |
+          docker run --rm --volume "$PWD/packages:/packages:ro" "$IMAGE" bash -euc '
+            if command -v pacman >/dev/null; then
+              pacman -Syu --noconfirm --needed desktop-file-utils
+              pacman -U --noconfirm /packages/*.pkg.tar.zst
+            else
+              export DEBIAN_FRONTEND=noninteractive
+              apt-get update
+              apt-get install -y --no-install-recommends desktop-file-utils /packages/*.deb
+            fi
+            desktop-file-validate /usr/share/applications/mt-aigis.desktop
+            ldd "$(readlink -f /usr/bin/mt-aigis)" > /tmp/mt-aigis-libraries
+            if grep "not found" /tmp/mt-aigis-libraries; then exit 1; fi
+            if command -v pacman >/dev/null; then pacman -R --noconfirm mt-aigis; else apt-get remove -y mt-aigis; fi
+            test ! -e /usr/share/applications/mt-aigis.desktop
+          '
+
+  publish:
+    needs: [metadata, macos, windows, linux, linux-install]
+    if: >-
+      !cancelled() && needs.metadata.result == 'success' && needs.windows.result == 'success' &&
+      (needs.metadata.outputs.channel == 'legacy' ||
+        (needs.macos.result == 'success' && needs.linux.result == 'success' && needs.linux-install.result == 'success'))
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: release
+          merge-multiple: true
+      - name: Verify, upload, and publish a complete release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          CHANNEL: ${{ needs.metadata.outputs.channel }}
         run: |
           set -euo pipefail
+          release_api="repos/${GITHUB_REPOSITORY}/releases"
+          notes=".github/release-notes/${GITHUB_REF_NAME}.md"
+          if [[ "$CHANNEL" == legacy ]]; then
+            node -e "if (!require('./lib/update-targets').legacyUpdatesAvailable()) process.exit(1)"
+            prerelease=true
+            make_latest=false
+          else
+            prerelease=false
+            make_latest=legacy
+          fi
+          files="$(node scripts/desktop-release.js verify release "$CHANNEL")"
+          mapfile -t names <<< "$files"
+          paths=()
+          for name in "${names[@]}"; do paths+=("release/$name"); done
 
+          verify_source() {
+            git fetch --no-tags origin "+refs/heads/${DEFAULT_BRANCH}:refs/remotes/origin/${DEFAULT_BRANCH}"
+            git merge-base --is-ancestor "$GITHUB_SHA" "refs/remotes/origin/${DEFAULT_BRANCH}"
+          }
           find_release() {
-            gh api --paginate "repos/${GITHUB_REPOSITORY}/releases?per_page=100" \
+            gh api --paginate "$release_api?per_page=100" \
               --jq ".[] | select(.tag_name == \"${GITHUB_REF_NAME}\") | [.id, .draft, .prerelease] | @tsv"
           }
 
-          git fetch --no-tags origin "+refs/heads/${DEFAULT_BRANCH}:refs/remotes/origin/${DEFAULT_BRANCH}"
-          if ! git merge-base --is-ancestor "$GITHUB_SHA" "refs/remotes/origin/${DEFAULT_BRANCH}"; then
-            echo "::error::Release tag is no longer contained in origin/${DEFAULT_BRANCH}; refusing to publish."
-            exit 1
+          verify_source
+          record="$(find_release)"
+          if [[ -z "$record" ]]; then
+            record="$(gh api --method POST "$release_api" \
+              -f "tag_name=${GITHUB_REF_NAME}" -f "target_commitish=${GITHUB_SHA}" \
+              -f "name=${GITHUB_REF_NAME#v}" -F "body=@$notes" -F draft=true -F "prerelease=$prerelease" \
+              --jq '[.id, .draft, .prerelease] | @tsv')"
           fi
+          [[ "$record" != *$'\n'* ]]
+          IFS=$'\t' read -r id draft existing_prerelease <<< "$record"
+          [[ "$id" =~ ^[0-9]+$ && "$draft" == true && "$existing_prerelease" == "$prerelease" ]]
+          gh api --method PATCH "$release_api/$id" -f "name=${GITHUB_REF_NAME#v}" -F "body=@$notes" --silent
+          gh release upload "$GITHUB_REF_NAME" "${paths[@]}" --clobber
 
-          release_record="$(find_release)"
-          if [[ "$release_record" == *$'\n'* ]]; then
-            echo "::error::Multiple releases unexpectedly use tag '${GITHUB_REF_NAME}'."
-            exit 1
-          fi
-          IFS=$'\t' read -r release_id release_is_draft release_is_prerelease <<< "$release_record"
-          if [[ ! "$release_id" =~ ^[0-9]+$ || "$release_is_draft" != "true" || "$release_is_prerelease" != "false" ]]; then
-            echo "::error::Release '${GITHUB_REF_NAME}' must still be a non-prerelease draft before publication."
-            exit 1
-          fi
-
-          expected_assets="$(printf '%s\n' \
-            "MT-Aigis-${PACKAGE_VERSION}-arm64.dmg" \
-            "MT-Aigis-${PACKAGE_VERSION}-arm64.dmg.blockmap" \
-            "MT-Aigis-${PACKAGE_VERSION}-arm64.zip" \
-            "MT-Aigis-${PACKAGE_VERSION}-arm64.zip.blockmap" \
-            latest-mac.yml | LC_ALL=C sort)"
-          actual_assets="$(gh api --paginate \
-            "repos/${GITHUB_REPOSITORY}/releases/${release_id}/assets?per_page=100" \
-            --jq '.[].name' | LC_ALL=C sort)"
-          if [[ "$actual_assets" != "$expected_assets" ]]; then
-            echo "::error::Release assets do not match the exact verified five-file set."
-            printf 'Expected:\n%s\nActual:\n%s\n' "$expected_assets" "$actual_assets" >&2
-            exit 1
-          fi
-
-          gh api --method PATCH "repos/${GITHUB_REPOSITORY}/releases/${release_id}" \
-            -F draft=false \
-            -F prerelease=false \
-            -f make_latest=legacy \
-            --silent
+          verify_source
+          [[ "$(gh api "$release_api/$id" --jq '[.draft, .prerelease] | @tsv')" == $'true\t'"$prerelease" ]]
+          gh api --paginate --slurp "$release_api/$id/assets?per_page=100" --jq 'flatten' > "$RUNNER_TEMP/uploaded-assets.json"
+          node scripts/desktop-release.js verify release "$CHANNEL" "$RUNNER_TEMP/uploaded-assets.json"
+          gh api --method PATCH "$release_api/$id" -F draft=false -F "prerelease=$prerelease" \
+            -f "make_latest=$make_latest" --silent
+          [[ "$(gh api "$release_api/$id" --jq '[.draft, .prerelease] | @tsv')" == $'false\t'"$prerelease" ]]

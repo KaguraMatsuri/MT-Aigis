@@ -24,6 +24,7 @@ function ui(options = {}) {
       if (id === 'vault-edit' && !options.editing) classes.add('hidden');
       nodes.set(id, {
         textContent: '',
+        querySelectorAll() { return []; },
         classList: {
           contains(name) { return classes.has(name); },
           toggle(name, value) { if (value) classes.add(name); else classes.delete(name); },
@@ -85,7 +86,7 @@ test('renders a failed plaintext migration as a read failure while preserving th
   assert.equal(h.node('vault-status-copy').textContent, 'fixture EACCES');
   assert.equal(h.node('secret-password').textContent, '-');
   assert.equal(fakeFs.readFileSync(), original);
-  h.context.renderVault({ ...state, error: '' });
+  h.context.renderVault({ ...state, available: true, error: '' });
   assert.equal(h.node('vault-status-title').textContent, 'vaultSaved');
   assert.equal(h.node('vault-status-copy').textContent, 'vaultCopy');
 });

@@ -76,6 +76,9 @@ function createHarness(options = {}) {
       registered.push(listener);
       listeners.set(type, registered);
     },
+    removeEventListener(type, listener) {
+      listeners.set(type, (listeners.get(type) || []).filter(value => value !== listener));
+    },
     elementFromPoint() {
       return body;
     },
@@ -159,8 +162,10 @@ function createHarness(options = {}) {
     listenerCount(type) {
       return (listeners.get(type) || []).length;
     },
-    run() {
-      return vm.runInContext(adapterSource, context);
+    run(mode = 'adjusted') {
+      const result = vm.runInContext(adapterSource, context);
+      if (result.fresh) window.__MT_AIGIS_SCROLL__.setMode(mode);
+      return result;
     },
     mainFrame,
     scrollCalls,
@@ -453,14 +458,13 @@ test('discards old-direction pending input and responds to reversals without a s
   assert.deepEqual(partial.forwarded.map(e => e.deltaY), [-1]);
 });
 
-test('preserves coordinates and modifiers for modern and legacy events without recursive normalization', () => {
+test('preserves coordinates for modern and legacy events without recursive normalization', () => {
   for (const type of ['wheel', 'mousewheel']) {
     const h = createHarness(); h.run();
-    h.input(type === 'wheel' ? 120 : 0, { type, wheelDelta: -120, shiftKey: true, altKey: true });
+    h.input(type === 'wheel' ? 120 : 0, { type, wheelDelta: -120 });
     const e = h.forwarded[0];
     assert.equal(e.type, type); assert.equal(e.clientX, 321); assert.equal(e.clientY, 234);
     assert.equal(e.screenX, 500); assert.equal(e.screenY, 600);
-    assert.equal(e.shiftKey, true); assert.equal(e.altKey, true);
     assert.equal(e.isTrusted, false); assert.equal(e.bubbles, true); assert.equal(e.cancelable, true);
     assert.equal(e.deltaY, 1); assert.equal(e.deltaMode, 1);
     if (type === 'mousewheel') { assert.equal(e.wheelDelta, -120); assert.equal(e.wheelDeltaY, -120); }
@@ -472,21 +476,39 @@ test('preserves coordinates and modifiers for modern and legacy events without r
 test('uses the latest qualifying event coordinates for the coalesced trailing step', () => {
   const h = createHarness(); h.run();
   h.input(120); h.advance(10); h.input(120, { clientX: 400 });
-  h.advance(10); h.input(120, { clientX: 450, shiftKey: true });
+  h.advance(10); h.input(120, { clientX: 450 });
   h.advance(120);
   assert.equal(h.forwarded.length, 2);
   assert.equal(h.forwarded[1].clientX, 450);
-  assert.equal(h.forwarded[1].shiftKey, true);
 });
 
 test('leaves shortcut gestures, horizontal input and unsupported values untouched', () => {
-  for (const values of [{ ctrlKey: true }, { metaKey: true }, { isTrusted: false }, { deltaX: 200 }, { deltaMode: 9 }]) {
+  for (const values of [{ ctrlKey: true }, { metaKey: true }, { altKey: true }, { shiftKey: true }, { isTrusted: false }, { deltaX: 200 }, { deltaMode: 9 }]) {
     const h = createHarness(); h.run();
     assert.deepEqual(h.input(120, values), { prevented: false, stopped: false });
     assert.equal(h.forwarded.length, 0);
   }
   const h = createHarness(); h.run();
   assert.deepEqual(h.input(0), { prevented: false, stopped: false });
+});
+
+test('system scrolling has no input listeners and switching modes discards an adjusted trailing step', () => {
+  const h = createHarness();
+  h.run('system');
+  const adapter = h.window.__MT_AIGIS_SCROLL__;
+  assert.equal(adapter.status().mode, 'system');
+  assert.equal(h.listenerCount('wheel'), 0);
+  assert.deepEqual(h.input(120), { prevented: false, stopped: false });
+  adapter.setMode('adjusted');
+  h.input(120); h.advance(10); h.input(120);
+  adapter.setMode('system');
+  h.advance(300);
+  assert.equal(h.pendingTimers, 0);
+  assert.equal(h.listenerCount('mousewheel'), 0);
+  assert.equal(h.forwarded.length, 1);
+  adapter.setMode('adjusted');
+  h.input(120);
+  assert.equal(h.forwarded.length, 2);
 });
 
 test('cancels pending steps and partial accumulation on profile changes or page exit', () => {

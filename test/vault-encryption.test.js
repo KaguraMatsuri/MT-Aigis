@@ -46,6 +46,7 @@ function harness(initialContent) {
     vault: new PlainVault(vaultPath, fixtureKey),
     reopen(key = fixtureKey) { return new PlainVault(vaultPath, key); },
     defaultVault() { return new PlainVault(vaultPath); },
+    profileVault() { return new PlainVault(vaultPath, () => fixtureKey); },
     get reads() { return reads; },
     get writes() { return writes; },
     failWrite(value) { failWrite = value; },
@@ -55,13 +56,14 @@ function harness(initialContent) {
 
 function legacyMigration(h) {
   const source = fs.readFileSync(path.join(__dirname, '..', 'main.js'), 'utf8');
-  const first = source.indexOf('function existingLegacyCredentialFiles(');
+  const first = source.indexOf('function openProfileVault(');
   const last = source.indexOf('function maskSecret(', first);
   const context = vm.createContext({
     LEGACY_CREDENTIAL_FILES: ['/virtual/legacy.json', '/virtual/older.json'],
     fs: { existsSync(file) { return h.disk.has(file); } },
     PlainVault: h.PlainVault,
-    vault: h.defaultVault(),
+    vault: h.profileVault(),
+    store: { getOrCreateKey: () => fixtureKey },
     emptyVault: h.emptyVault,
     logs: [],
     debugLog(...parts) { context.logs.push(parts); },
@@ -181,8 +183,9 @@ test('automatically imports and encrypts existing legacy login credentials witho
   h.disk.set('/virtual/legacy.json', JSON.stringify({ ...fixture, twoFactorCode: fixture.twofa, twofa: '' }));
   const migration = legacyMigration(h);
   migration.migrateLegacyCredentials();
-  assert.deepEqual(JSON.parse(JSON.stringify(h.defaultVault().load())), fixture);
+  assert.deepEqual(JSON.parse(JSON.stringify(h.profileVault().load())), fixture);
   assert.equal(JSON.parse(h.disk.get('/virtual/legacy.json')).algorithm, 'aes-256-gcm');
+  assert.equal(JSON.parse(h.disk.get('/virtual/legacy.json')).keySource, 'user');
   assert.equal(migration.readLegacyCredentials().password, fixture.password);
   const writes = h.writes;
   migration.migrateLegacyCredentials();
@@ -191,13 +194,14 @@ test('automatically imports and encrypts existing legacy login credentials witho
 
 test('encrypts all legacy files while preserving an already-created current vault', () => {
   const h = harness();
-  h.defaultVault().save(fixture);
+  h.profileVault().save(fixture);
   h.disk.set('/virtual/legacy.json', JSON.stringify({ ...fixture, password: 'older-password' }));
   h.disk.set('/virtual/older.json', JSON.stringify({ ...fixture, password: 'oldest-password' }));
   legacyMigration(h).migrateLegacyCredentials();
-  assert.equal(h.defaultVault().load().password, fixture.password);
+  assert.equal(h.profileVault().load().password, fixture.password);
   assert.equal(JSON.parse(h.disk.get('/virtual/legacy.json')).algorithm, 'aes-256-gcm');
   assert.equal(JSON.parse(h.disk.get('/virtual/older.json')).algorithm, 'aes-256-gcm');
+  assert.equal(JSON.parse(h.disk.get('/virtual/older.json')).keySource, 'user');
 });
 
 test('does not log credential contents when a legacy file is malformed', () => {

@@ -66,6 +66,7 @@
     </nav>
 
     <main>
+      <p id="storage-notice" class="runtime error storage-notice" role="status" hidden></p>
       <section id="page-game" class="page active">
         <div class="nav-grid">
           <button id="btn-back" class="control" data-i18n="back">Back</button>
@@ -82,12 +83,19 @@
           <button id="btn-zoom-in" class="control" aria-label="放大" data-i18n-aria="zoomIn">＋</button>
         </div>
 
-        <div class="scroll-control">
+        <div class="settings-row scroll-mode-row">
+          <label for="scroll-mode" data-i18n="scrollResponse">滚动</label>
+          <select id="scroll-mode" disabled>
+            <option value="system" data-i18n="scrollSystem">跟随系统</option>
+            <option value="adjusted" data-i18n="scrollAdjusted">自定义速度</option>
+          </select>
+        </div>
+        <div id="scroll-speed" class="scroll-control hidden">
           <div>
-            <span data-i18n="scrollResponse">滚动</span>
-            <small id="scroll-level-label">标准</small>
+            <label for="scroll-level" data-i18n="scrollSpeed">速度</label>
+            <small id="scroll-level-label"></small>
           </div>
-          <input id="scroll-level" type="range" min="1" max="5" step="1" value="3" aria-label="游戏滚动速度" data-i18n-aria="scrollResponse">
+          <input id="scroll-level" type="range" min="1" max="5" step="1" value="5">
         </div>
 
         <section class="card game-news-card">
@@ -136,8 +144,8 @@
         </div>
 
         <div id="legacy-warning" class="legacy-warning hidden">
-          <strong data-i18n="legacyTitle">检测到旧版明文密码</strong>
-          <p data-i18n="legacyCopy">可以导入到当前 macOS 用户目录。项目目录仍不会进入安装包。</p>
+          <strong data-i18n="legacyTitle">检测到旧版密码</strong>
+          <p data-i18n="legacyCopy">可以导入当前资料。</p>
           <button id="btn-migrate-vault" class="control primary wide" data-i18n="legacyImport">导入旧版密码</button>
         </div>
 

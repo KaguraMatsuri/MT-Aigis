@@ -60,7 +60,7 @@ body {
   overflow: hidden;
   color: var(--text);
   background: var(--chrome-surface);
-  font: 13px/1.45 -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+  font: 13px/1.45 system-ui, sans-serif;
   -webkit-font-smoothing: antialiased;
   user-select: none;
   -webkit-user-select: none;
@@ -104,6 +104,24 @@ button:disabled {
   border-bottom: 1px solid var(--line);
   box-shadow: 0 1px 0 rgba(0, 0, 0, 0.04);
   -webkit-app-region: drag;
+}
+
+body[data-native-frame] #chrome-bar {
+  padding-left: 18px;
+  -webkit-app-region: no-drag;
+}
+
+body[data-native-frame] #titlebar-double-click-zone,
+.mini-window-controls[hidden], .titlebar-icon-button[hidden] {
+  display: none;
+}
+
+.storage-notice {
+  margin-bottom: 12px;
+}
+
+.scroll-mode-row {
+  margin-bottom: 8px;
 }
 
 .chrome-title {

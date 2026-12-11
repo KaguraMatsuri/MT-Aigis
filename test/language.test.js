@@ -154,6 +154,8 @@ test('switches sidebar text, connection failures and accessible labels without c
       textContent: '',
       value: '3',
       dataset: {},
+      classList: { contains() { return false; } },
+      querySelectorAll() { return []; },
       classList: { contains() { return false; }, toggle() {} },
       setAttribute(name, value) { this[name] = value; },
     });
@@ -177,6 +179,7 @@ test('switches sidebar text, connection failures and accessible labels without c
     updateStatus: null,
     customUrlEditing: false,
     alwaysOnTopEnabled: false,
+    storageStatus: null,
     gameNewsState: null,
     telemetryState: null,
     vaultState: { exists: true, fields: { email: '-***', password: '***', twofa: '***' } },

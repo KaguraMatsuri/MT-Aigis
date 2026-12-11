@@ -5,6 +5,8 @@
   if (!api) return;
 
   var vaultState = null;
+  var storageStatus = null;
+  var scrollModePending = false;
   var gameNewsState = null;
   var currentGameNewsUrl = '';
   var sidebarTransitionTask = null;
@@ -60,6 +62,12 @@
       updateKicker: '更新',
       aboutKicker: '关于',
       scrollResponse: '滚动',
+      scrollSpeed: '速度',
+      scrollSystem: '跟随系统',
+      scrollAdjusted: '自定义速度',
+      storageTemporary: '系统密钥环不可用。当前设置和登录状态只保留到退出，密码库已暂停。',
+      storageLocked: '无法解锁已保存的配置。游戏连接已暂停，请解锁系统密钥存储后重启。',
+      vaultUnavailable: '密码库不可用',
       network: '连接状态',
       testConnection: '连接测试',
       exitIp: '出口 IP',
@@ -202,6 +210,12 @@
       updateKicker: '更新',
       aboutKicker: '關於',
       scrollResponse: '捲動',
+      scrollSpeed: '速度',
+      scrollSystem: '跟隨系統',
+      scrollAdjusted: '自訂速度',
+      storageTemporary: '系統密鑰圈無法使用。目前設定和登入狀態只保留到結束，密碼庫已暫停。',
+      storageLocked: '無法解鎖已儲存的設定。遊戲連線已暫停，請解鎖系統密鑰儲存後重新啟動。',
+      vaultUnavailable: '密碼庫無法使用',
       network: '連線狀態',
       testConnection: '連線測試',
       exitIp: '出口 IP',
@@ -344,6 +358,12 @@
       updateKicker: 'Update',
       aboutKicker: 'About',
       scrollResponse: 'Scroll',
+      scrollSpeed: 'Speed',
+      scrollSystem: 'Follow system',
+      scrollAdjusted: 'Custom speed',
+      storageTemporary: 'The system keyring is unavailable. Settings and sign-in last until you quit. The password vault is disabled.',
+      storageLocked: 'Saved settings could not be unlocked. The game connection is paused. Unlock system credential storage and restart.',
+      vaultUnavailable: 'Password vault unavailable',
       network: 'Network',
       testConnection: 'Test',
       exitIp: 'Exit IP',
@@ -486,6 +506,12 @@
       updateKicker: 'アップデート',
       aboutKicker: '情報',
       scrollResponse: 'スクロール',
+      scrollSpeed: '速度',
+      scrollSystem: 'システム設定に従う',
+      scrollAdjusted: '速度を指定',
+      storageTemporary: 'システムのキーリングを利用できません。設定とログイン状態は終了時まで保持されます。パスワード保管庫は無効です。',
+      storageLocked: '保存済みの設定を解除できないため、ゲームの接続を一時停止しました。システムの資格情報をロック解除して再起動してください。',
+      vaultUnavailable: 'パスワード保管庫を利用できません',
       network: '接続状態',
       testConnection: 'テスト',
       exitIp: '出口 IP',
@@ -667,6 +693,13 @@
     button.title = t(alwaysOnTopEnabled ? 'unpinWindow' : 'pinWindow');
   }
 
+  function renderStorageNotice() {
+    var notice = byId('storage-notice');
+    var key = storageStatus.temporary ? 'storageTemporary' : storageStatus.healthy === false ? 'storageLocked' : '';
+    notice.hidden = !key;
+    notice.textContent = key ? t(key) : '';
+  }
+
   function applyLanguage(language) {
     currentLanguage = ['zh', 'zh-Hant', 'en', 'ja'].indexOf(language) >= 0 ? language : 'zh';
     document.documentElement.lang = currentLanguage === 'zh' ? 'zh-CN' : currentLanguage;
@@ -687,6 +720,7 @@
     updateScrollControl(byId('scroll-level').value || 5);
     renderClickerLabels();
     updateUpdateState(updateStatus);
+    if (storageStatus) renderStorageNotice();
     if (vaultState) renderVault(vaultState);
     if (networkStatus) renderNetworkStatus(networkStatus);
     if (gameNewsState) renderGameNews(gameNewsState);
@@ -830,6 +864,7 @@
         byId('page-url').textContent = browser.url || 'https://play.games.dmm.com/game/aigisc';
         byId('zoom-value').textContent = Math.round((browser.zoomFactor || 1) * 100) + '%';
         updateScrollControl(browser.scrollLevel || 5);
+        if (!scrollModePending) updateScrollMode(browser.scrollMode);
       }
       var status = browser.loading ? t('loading') : t('gameSession');
       if (byId('top-status').textContent !== status) byId('top-status').textContent = status;
@@ -1119,6 +1154,12 @@
     byId('scroll-level-label').textContent = scrollLabels[currentLanguage][normalized - 1];
   }
 
+  function updateScrollMode(mode) {
+    if (!mode) return;
+    byId('scroll-mode').value = mode;
+    byId('scroll-speed').classList.toggle('hidden', mode !== 'adjusted');
+  }
+
   function renderCache(stats) {
     stats = stats || {};
     byId('cache-disk').textContent = formatBytes(stats.diskBytes || stats.httpBytes || 0);
@@ -1348,12 +1389,17 @@
 
   function renderVault(state) {
     vaultState = state;
+    var unavailable = state.available === false;
+    byId('btn-vault-edit').disabled = unavailable || !byId('vault-edit').classList.contains('hidden');
+    byId('vault-view').querySelectorAll('button').forEach(function (button) { button.disabled = unavailable; });
     byId('legacy-warning').classList.toggle('hidden', !state.hasLegacyData || state.exists);
     byId('secret-email').textContent = state.fields.email;
     byId('secret-password').textContent = state.fields.password;
     byId('secret-twofa').textContent = state.fields.twofa;
-    byId('vault-status-title').textContent = state.error ? t('readFailed') : !state.exists ? t('vaultMissing') : t('vaultSaved');
-    byId('vault-status-copy').textContent = state.error ? errorText(state.error) : !state.exists ? t('vaultCreate') : t('vaultCopy');
+    byId('vault-status-title').textContent = state.error ? t('readFailed') : unavailable ? t('vaultUnavailable') :
+      !state.exists ? t('vaultMissing') : t('vaultSaved');
+    byId('vault-status-copy').textContent = state.error ? errorText(state.error) : unavailable ? '' :
+      !state.exists ? t('vaultCreate') : t('vaultCopy');
     updateTotpProgress();
   }
 
@@ -1569,6 +1615,21 @@
     api.invoke('scroll:set-level', Number(this.value)).then(function (result) {
       updateScrollControl(result.level);
       setRuntime(t('scrollSaved'), false);
+    }).catch(function (error) { setRuntime(errorText(error), true); });
+  });
+  byId('scroll-mode').addEventListener('change', function () {
+    var control = this;
+    scrollModePending = true;
+    control.disabled = true;
+    api.invoke('scroll:set-mode', control.value).then(function (result) {
+      updateScrollMode(result.mode);
+      setRuntime(t('scrollSaved'), false);
+    }).catch(function (error) {
+      setRuntime(errorText(error), true);
+    }).finally(function () {
+      scrollModePending = false;
+      control.disabled = false;
+      refreshBrowserState();
     });
   });
   byId('language-select').addEventListener('change', function () {
@@ -1754,9 +1815,20 @@
   installAppearanceSettings(configTask);
   installProxySettings(configTask);
   configTask.then(function (config) {
+    storageStatus = config.storage;
+    if (config.desktop) {
+      document.body.toggleAttribute('data-native-frame', config.desktop.platform !== 'darwin');
+      byId('btn-mini-window').hidden = !config.desktop.miniWindow;
+      byId('btn-always-on-top').hidden = !config.desktop.alwaysOnTop;
+    }
+    var locked = storageStatus && storageStatus.healthy === false;
+    byId('scroll-mode').disabled = !!locked;
+    byId('scroll-level').disabled = !!locked;
+    byId('btn-clear-cookies').disabled = !!locked;
     renderClicker(config.clicker, true);
     applySidebarState(!!(config.view && config.view.sidebarCollapsed), false);
     updateScrollControl(config.view && config.view.scrollLevel || 5);
+    updateScrollMode(config.view && config.view.scrollMode);
     byId('language-select').value = config.view && config.view.language || 'auto';
     applyAlwaysOnTopState(!!(config.view && config.view.alwaysOnTop));
     applyLanguage(config.view && config.view.effectiveLanguage || 'zh');

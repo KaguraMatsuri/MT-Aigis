@@ -84,6 +84,7 @@ function clipboardHarness() {
     clipboardClearTimer: null,
     clipboard: { writeText(value) { text = value; }, readText() { return text; } },
     vault: { load: () => ({ email: 'fixture@example.test', password: 'fixture-password', twofa: '' }) },
+    isWindowControlSender: () => true,
     currentTotp: () => '123456', debugLog(...args) { logs.push(args); },
     setTimeout(callback, delay) { const id = ++nextTimer; timers.set(id, { callback, delay }); return id; },
     clearTimeout(id) { timers.delete(id); },
@@ -91,7 +92,7 @@ function clipboardHarness() {
   });
   vm.runInContext(
     section('function writeClipboardText(', "ipcMain.handle('config:get'") +
-    section("ipcMain.handle('vault:copy'", 'function assertTrustedAutofillFrame(') +
+    section('function requireVault(', 'function assertTrustedAutofillFrame(') +
     section("ipcMain.handle('clipboard:write'", "ipcMain.handle('sidebar:toggle'"), context,
   );
   return {

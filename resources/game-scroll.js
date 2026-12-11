@@ -22,6 +22,7 @@
     5: { threshold: 9, interval: 72 },
   };
   let level = 3;
+  let mode = 'system';
   let accumulated = 0;
   let lastDispatch = -Infinity;
   let lastDirection = 0;
@@ -209,13 +210,13 @@
   }
 
   function normalizeScroll(event) {
-    if (!event.isTrusted || event.ctrlKey || event.metaKey) return;
+    if (!event.isTrusted || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
     originalEvents += 1;
     const deltaMode = Number(event.deltaMode) || WheelEvent.DOM_DELTA_PIXEL;
     const deltaY = Number.isFinite(event.deltaY) && (event.type !== 'mousewheel' || event.deltaY !== 0)
       ? event.deltaY
       : -(Number(event.wheelDeltaY || event.wheelDelta) || 0);
-    const deltaX = Number(event.deltaX) || 0;
+    const deltaX = Number(event.deltaX) || -(Number(event.wheelDeltaX) || 0);
     if (
       !Number.isFinite(deltaY) || deltaY === 0 ||
       Math.abs(deltaY) < Math.abs(deltaX) ||
@@ -249,8 +250,6 @@
   if (!document.body) {
     document.addEventListener('DOMContentLoaded', applyFrameBaseline, { once: true });
   }
-  document.addEventListener('wheel', normalizeScroll, { capture: true, passive: false });
-  document.addEventListener('mousewheel', normalizeScroll, { capture: true, passive: false });
   window.addEventListener('pagehide', resetInput);
 
   window.__MT_AIGIS_SCROLL__ = {
@@ -263,6 +262,7 @@
         originalEvents,
         normalizedEvents,
         level,
+        mode,
         interval: PROFILES[level].interval,
         layout: frameLayout(),
         gameSize: gameCanvasSize(),
@@ -270,9 +270,25 @@
     },
     setLevel(value) {
       const numeric = Math.round(Number(value));
-      level = Math.min(5, Math.max(1, Number.isFinite(numeric) ? numeric : 3));
-      resetInput();
+      const next = Math.min(5, Math.max(1, Number.isFinite(numeric) ? numeric : 3));
+      if (next !== level) {
+        level = next;
+        resetInput();
+      }
       return this.status();
+    },
+    setMode(next) {
+      if (next === mode || (next !== 'system' && next !== 'adjusted')) return mode;
+      resetInput();
+      mode = next;
+      for (const type of ['wheel', 'mousewheel']) {
+        if (mode === 'adjusted') {
+          document.addEventListener(type, normalizeScroll, { capture: true, passive: false });
+        } else {
+          document.removeEventListener(type, normalizeScroll, true);
+        }
+      }
+      return mode;
     },
   };
   return { ...window.__MT_AIGIS_SCROLL__.status(), fresh: true };

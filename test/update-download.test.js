@@ -31,6 +31,7 @@ function harness(options = {}) {
   let maximumBuffered = 0, writtenBytes = 0, tick = 0, sink = null;
   const context = vm.createContext({
     Readable, pipeline, crypto, Buffer, path, AbortController,
+    UPDATE_TARGET: 'mac-arm64',
     Date: { now() { return ++tick; } },
     app: { getPath() { return downloads; } },
     fs: {
@@ -67,7 +68,8 @@ function harness(options = {}) {
   });
   vm.runInContext(
     section('function pickDmgAsset(', 'async function readLatestManifest(') +
-    section('async function downloadUpdateDmg(', 'function openInstallerAndQuit('), context);
+    section('async function downloadUpdatePackage(', 'async function finishUpdateDownload('), context);
+  context.downloadUpdateDmg = async manifest => context.downloadUpdatePackage(context.validateUpdateManifest(manifest));
   return {
     context, directory, downloads, timers, states, renamed, removed,
     manifest(sha512 = Buffer.alloc(64, 7).toString('base64')) {
@@ -156,7 +158,8 @@ test('releases a timed-out update check so the next attempt starts fresh request
   const requests = [];
   const context = vm.createContext({
     app: { isPackaged: true }, updateDownloadTask: null, updateState: {}, CHROME_UA: 'fixture',
-    UPDATE_MANIFEST_URL: 'https://fixture.invalid/manifest', GITHUB_RELEASE_API_URL: 'https://fixture.invalid/release',
+    UPDATE_TARGET: 'mac-arm64', updateManifestUrl: () => 'https://fixture.invalid/manifest',
+    GITHUB_RELEASE_API_URL: 'https://fixture.invalid/release',
     AbortSignal: { timeout(delay) { assert.equal(delay, 8000); const controller = new AbortController(); controllers.push(controller); return controller.signal; } },
     fetch(url, options) {
       requests.push(url);
@@ -185,20 +188,21 @@ function updateCheckHarness(options = {}) {
   const calls = { manifest: 0, release: 0, prompt: 0, download: 0, install: 0 };
   const context = vm.createContext({
     app: { isPackaged: true }, updateDownloadTask: null, updateState: {}, normalizeGithubRelease,
+    UPDATE_TARGET: 'mac-arm64',
     async readLatestManifest() {
       calls.manifest++;
       if (options.manifestError) throw options.manifestError;
-      return { version: options.version || '1.3.0', dmg: {} };
+      return { version: options.version || '1.3.0', asset: { packageType: 'dmg' } };
     },
     async readLatestGithubRelease() { calls.release++; return null; },
     appVersionValue() { return '1.2.0'; },
     async showUpdateNotification() { calls.prompt++; return 'install'; },
     showUpdateProgress() {},
-    async downloadUpdateDmg() {
+    async downloadUpdatePackage() {
       calls.download++;
       return options.download ? options.download(context, calls.download) : '/virtual/update.dmg';
     },
-    async openInstallerAndQuit() { calls.install++; context.setUpdateState('opened', 'updateOpened'); return context.updateState; },
+    async finishUpdateDownload() { calls.install++; context.setUpdateState('opened', 'updateOpened'); return context.updateState; },
     appText(key) { return key; },
     setUpdateState(status, message, extra = {}) {
       context.updateState = { status, message, error: status === 'error' ? message : '', ...extra };

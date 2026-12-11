@@ -9,6 +9,7 @@ const { pipeline } = require('node:stream/promises');
 const test = require('node:test');
 const vm = require('node:vm');
 const helpers = require('../lib/update-notification');
+const targets = require('../lib/update-targets');
 
 const main = fs.readFileSync(path.join(__dirname, '..', 'main.js'), 'utf8');
 const sidebar = fs.readFileSync(path.join(__dirname, '..', 'ui', 'sidebar.js'), 'utf8');
@@ -44,13 +45,14 @@ function fixture(t) {
   const counts = { manifest: 0, release: 0, download: 0, close: 0, quit: 0, save: 0, flush: 0, cookieFlush: 0 };
   const context = vm.createContext({
     URL, Buffer, Readable, pipeline, crypto, fs, path, os, AbortController, AbortSignal, Date,
-    ...helpers,
-    UPDATE_MANIFEST_URL: manifestUrl, GITHUB_RELEASE_API_URL: releaseUrl, CHROME_UA: 'fixture',
+    ...helpers, ...targets,
+    UPDATE_TARGET: 'mac-arm64', GITHUB_RELEASE_API_URL: releaseUrl, CHROME_UA: 'fixture',
     updateState: {}, updateMessage: null, updateDownloadTask: null, updatePrompt: null, updateProgressFallback: false,
     overlayState: null, overlayReady: null,
     miniWindowMode: null, miniWindowTask: null, gameBackgroundActivity: null,
     gameViewFallbackHidden: false, gameViewAttached: true, sidebarTransitionActive: false,
     sidebarCollapsed: false, layoutPresentationTimer: null, quitAfterFlush: false,
+    quitFlushComplete: false, sessionFlushTimer: null, sessionFlushTask: null, temporaryProfile: false,
     clickerWarningAbort: null, currentConfig: { view: { sidebarCollapsed: false }, session: { cookies: [] } },
     effectiveLanguage: () => 'en', appText: key => key, waitForTelemetryConsent: async () => true,
     ensureOverlayView: async () => true, applyOverlayBounds: () => true, syncGameClicker: async () => {},
@@ -99,7 +101,7 @@ function fixture(t) {
       cookies: { async get() { return [{ name: 'fixture', value: 'synthetic', domain: '.dmm.com' }]; },
         async flushStore() { counts.cookieFlush++; } },
     } } };
-  context.store = { save() { counts.save++; events.push({ channel: 'config-saved' }); } };
+  context.store = { getStatus: () => ({ healthy: true }), save() { counts.save++; events.push({ channel: 'config-saved' }); } };
   context.shell = { async openPath() { return ''; } };
   vm.runInContext(section(main, 'function setUpdateState(', 'function isGameContentFrame('), context);
   vm.runInContext(section(main, 'function normalizeOverlayState(', 'function applyOverlayBounds(') +
@@ -109,7 +111,7 @@ function fixture(t) {
   const closed = main.match(/mainWindow\.on\('closed', \(\) => \{([\s\S]*?)\n  \}\);/);
   assert.ok(closed);
   vm.runInContext(`function closeHandler() {${closed[1]}}\n` +
-    section(main, 'async function flushSessionData(', 'async function restoreAuthCookies(') +
+    section(main, 'function flushSessionData(', 'async function restoreAuthCookies(') +
     main.slice(main.indexOf("app.on('before-quit',")), context);
   return { context, root, counts, events, timers, handlers, listeners };
 }
@@ -473,15 +475,62 @@ test('finishes cookie and session persistence before update shutdown destroys th
     c.beforeQuit({ preventDefault() { prevented = true; } });
     if (!prevented) { h.counts.close++; c.closeHandler(); }
   };
-  await c.openInstallerAndQuit('/virtual/installer.dmg');
-  assert.equal(h.counts.close, 0);
-  h.timers.find(timer => timer.delay === 600).callback(); await turn();
+  c.shell.openPath = async () => { h.events.push({ channel: 'installer-opened' }); return ''; };
+  const installing = c.finishUpdateDownload('/virtual/installer.dmg', 'dmg');
+  await turn();
   assert.equal(h.counts.save, 1); assert.equal(h.counts.flush, 1); assert.equal(h.counts.cookieFlush, 1);
   assert.notEqual(c.gameView, null); assert.equal(h.counts.close, 0);
-  flushed.resolve(); await turn();
+  assert.ok(!h.events.some(event => event.channel === 'installer-opened'));
+  flushed.resolve(); await installing;
+  h.timers.find(timer => timer.delay === 600).callback(); await turn();
   assert.equal(c.gameView, null); assert.equal(h.counts.close, 1);
   assert.ok(h.events.findIndex(event => event.channel === 'config-saved') < h.events.findIndex(event => event.channel === 'game-closed'));
   assert.ok(h.events.findIndex(event => event.channel === 'logs-flushed') < h.events.findIndex(event => event.channel === 'game-closed'));
+});
+
+test('reveals a verified Linux package without opening it or quitting', async t => {
+  const h = fixture(t), c = h.context;
+  const installer = '/virtual/MT-Aigis-1.3.0-linux-x64.deb';
+  c.shell.showItemInFolder = file => assert.equal(file, installer);
+  c.shell.openPath = () => assert.fail('Linux packages are installed by the system package manager');
+  assert.equal((await c.finishUpdateDownload(installer, 'deb')).status, 'package-ready');
+  assert.equal(h.counts.quit, 0);
+  assert.ok(!h.timers.some(timer => timer.delay === 600));
+});
+
+test('selects the newest Windows x86 prerelease independently of the stable release', async t => {
+  const { context: c } = fixture(t);
+  c.UPDATE_TARGET = 'win-ia32';
+  c.GITHUB_RELEASES_API_URL = 'https://api.github.com/repos/KaguraMatsuri/MT-Aigis/releases';
+  c.legacyUpdatesAvailable = () => true;
+  const version = '2.0.0';
+  const name = targets.assetName(c.UPDATE_TARGET, version);
+  const manifest = {
+    version, target: c.UPDATE_TARGET, channel: 'legacy',
+    asset: {
+      name, size: installer.length, sha512: crypto.createHash('sha512').update(installer).digest('base64'),
+      url: `${targets.RELEASES_URL}/download/v${version}-winx86/${name}`,
+    },
+  };
+  const assets = [{ name: targets.manifestName(c.UPDATE_TARGET), state: 'uploaded' }];
+  c.fetch = async url => {
+    if (url === `${c.GITHUB_RELEASES_API_URL}?per_page=100`) return { ok: true, json: async () => [
+      { tag_name: 'v3.0.0', draft: false, prerelease: false, assets },
+      { tag_name: 'v2.1.0-winx86', draft: true, prerelease: true, assets },
+      { tag_name: 'v2.0.0-winx86', draft: false, prerelease: true, assets },
+      { tag_name: 'v1.4.0-winx86', draft: false, prerelease: true, assets },
+    ] };
+    assert.equal(url, targets.updateManifestUrl(c.UPDATE_TARGET, version));
+    return { ok: true, text: async () => JSON.stringify(manifest) };
+  };
+  c.showUpdateNotification = async release => {
+    assert.equal(release.displayVersion, 'v2.0.0');
+    return 'later';
+  };
+  assert.equal((await c.checkForUpdates()).status, 'deferred');
+  c.legacyUpdatesAvailable = () => false;
+  c.fetch = () => assert.fail('An archived build no longer checks for updates');
+  assert.equal((await c.checkForUpdates()).status, 'unavailable');
 });
 
 test('keeps the application running after installer open failure and permits a fresh update attempt', async t => {
