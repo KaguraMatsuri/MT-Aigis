@@ -10,6 +10,7 @@ const { PlainVault } = require('../lib/plain-vault');
 const { SecureConfigStore, defaultConfig, decryptEnvelope, encryptEnvelope } = require('../lib/secure-config');
 const { assetName, desktopUpdateTarget, legacyUpdatesAvailable, manifestName, updateManifestUrl, validateDesktopManifest } = require('../lib/update-targets');
 const { createManifest, verifyDesktopTarget, verifyRelease, verifyUploadedAssets } = require('../scripts/desktop-release');
+const vaultFixtures = require('./fixtures/vault-formats.json');
 
 function scratch(t) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'mt-aigis-desktop-test-'));
@@ -95,19 +96,43 @@ test('blocks Linux basic storage and migrates a readable old local key without c
 
 test('migrates both old vault formats to the current account key without exposing unreadable data', t => {
   const directory = scratch(t);
-  const fixture = { email: 'fixture@example.test', password: 'fixture password', twofa: '123456' };
   const userKey = crypto.randomBytes(32);
-  for (const format of ['plaintext', 'client-key']) {
+  for (const format of ['plain', 'embeddedKeyV2']) {
     const file = path.join(directory, `${format}.json`);
-    if (format === 'plaintext') fs.writeFileSync(file, JSON.stringify(fixture));
-    else new PlainVault(file).save(fixture);
+    fs.writeFileSync(file, JSON.stringify(vaultFixtures[format]));
     const vault = new PlainVault(file, () => userKey);
-    assert.deepEqual(vault.load(), fixture);
+    assert.deepEqual(vault.load(), vaultFixtures.credentials);
     const protectedFile = fs.readFileSync(file, 'utf8');
     assert.equal(JSON.parse(protectedFile).keySource, 'user');
-    assert.throws(() => new PlainVault(file).load());
+    assert.throws(() => new PlainVault(file), /protected vault key provider/);
     assert.throws(() => new PlainVault(file, () => Buffer.alloc(32)).load());
     assert.equal(fs.readFileSync(file, 'utf8'), protectedFile);
+  }
+});
+
+test('requires the original desktop key for a protected vault even if there is no config file', t => {
+  for (const platform of ['win32', 'linux']) {
+    const directory = scratch(t);
+    const backend = systemStorage('gnome_libsecret');
+    const file = path.join(directory, 'vault.json');
+    const keyFile = path.join(directory, 'desktop-key.enc');
+    const original = JSON.stringify(vaultFixtures.userKeyV2);
+    fs.writeFileSync(file, original);
+    const openStore = () => new SecureConfigStore(directory, {
+      keyProvider: createDesktopKeyProvider(directory, backend, platform),
+      hasProtectedVault: () => PlainVault.usesUserKey(file),
+    });
+    const locked = openStore();
+    locked.load();
+    assert.equal(locked.getStatus().healthy, false);
+    assert.equal(fs.existsSync(keyFile), false);
+    assert.equal(fs.readFileSync(file, 'utf8'), original);
+
+    fs.writeFileSync(keyFile, backend.encryptString(Buffer.alloc(32, 7).toString('base64')));
+    const recovered = openStore();
+    recovered.load();
+    assert.deepEqual(new PlainVault(file, () => recovered.getOrCreateKey()).load(), vaultFixtures.credentials);
+    assert.equal(fs.readFileSync(file, 'utf8'), original);
   }
 });
 

@@ -540,7 +540,8 @@ function initializeProfile() {
   const directory = path.join(USER_DATA, 'secure');
   const vaultPath = path.join(directory, 'vault.json');
   const keyProvider = IS_MAC ? null : createDesktopKeyProvider(directory, safeStorage);
-  store = new SecureConfigStore(directory, { keyProvider });
+  const hasProtectedVault = () => [vaultPath, ...existingLegacyCredentialFiles()].some(PlainVault.usesUserKey);
+  store = new SecureConfigStore(directory, { keyProvider, hasProtectedVault });
   currentConfig = normalizeConfig(store.load());
   const existingProfile = fs.existsSync(store.filePath) || fs.existsSync(vaultPath) || keyProvider?.hasKey();
   if (process.platform === 'linux' && !store.getStatus().healthy && !existingProfile) {
@@ -3687,10 +3688,11 @@ function existingLegacyCredentialFiles() {
 function readLegacyCredentials() {
   for (const filePath of existingLegacyCredentialFiles()) {
     try {
-      return openProfileVault(filePath).load();
+      const data = openProfileVault(filePath).load({ migrate: false });
+      if (Object.values(data).some(Boolean)) return data;
     } catch {}
   }
-  return emptyVault();
+  throw new Error('No readable legacy credentials were found.');
 }
 
 function migrateLegacyCredentials() {
@@ -3699,8 +3701,12 @@ function migrateLegacyCredentials() {
   if (vault.status().error) return;
   for (const filePath of existingLegacyCredentialFiles()) {
     try {
-      const data = openProfileVault(filePath).load();
-      if (!vault.exists() && Object.values(data).some(Boolean)) vault.save(data);
+      const legacyVault = openProfileVault(filePath);
+      if (!vault.exists()) {
+        const data = legacyVault.load({ migrate: false });
+        if (Object.values(data).some(Boolean)) vault.save(data);
+      }
+      legacyVault.load();
     } catch (error) {
       debugLog('legacy-vault-migrate-error', error && (error.code || error.name) || 'Error');
     }
@@ -3780,17 +3786,15 @@ ipcMain.handle('vault:edit-data', (event) => {
 });
 
 ipcMain.handle('vault:save', (event, payload) => {
-  const activeVault = requireVault(event);
-  activeVault.load({ migrate: false });
-  activeVault.save(payload || emptyVault());
+  requireVault(event).save(payload || emptyVault());
   return vaultViewModel();
 });
 
 ipcMain.handle('vault:migrate-plaintext', (event) => {
   const activeVault = requireVault(event);
-  activeVault.load({ migrate: false });
-  const legacy = readLegacyCredentials();
-  activeVault.save(legacy);
+  if (activeVault.exists()) throw new Error('The password vault already exists.');
+  activeVault.save(readLegacyCredentials());
+  migrateLegacyCredentials();
   return vaultViewModel();
 });
 

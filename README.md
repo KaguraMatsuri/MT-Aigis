@@ -168,6 +168,8 @@ xattr -dr com.apple.quarantine /Applications/MT-Aigis.app
 
 Use Node.js 24 and `npm ci`. Run `npm test` for regressions and `npm run test:desktop` for an isolated Electron smoke test. On headless Linux, run the smoke test under Xvfb.
 
+For each vault format change, retain every historical reader and add a fixture for the new format. Release tests must verify that the latest version imports all historical fixtures on startup, preserves every credential field, and leaves the original file intact if migration fails.
+
 - `npm run dist:mac` builds Apple Silicon packages. With the precompiled icon, add `-- -c.mac.icon=resources/icon.png`.
 - `npm run dist:win:x64` and `npm run dist:win:arm64` build the native Windows installers. `npm run dist:win:ia32` uses Electron 43 and writes to `dist/legacy`.
 - `npm run dist:linux` builds both x64 packages on Linux. The build host needs `binutils`, `fakeroot`, `xz-utils`, and `zstd`.

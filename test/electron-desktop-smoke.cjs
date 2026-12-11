@@ -3,6 +3,7 @@ const { spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const vaultFixtures = require('./fixtures/vault-formats.json');
 
 if (!process.versions.electron) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'mt-aigis-desktop-smoke-'));
@@ -29,6 +30,12 @@ for (const entry of ['main.js', 'preload.js', 'lib', 'resources', 'ui']) {
 }
 fs.symlinkSync(path.join(root, 'node_modules'), path.join(source, 'node_modules'), process.platform === 'win32' ? 'junction' : 'dir');
 app.setPath('appData', scratch);
+const product = process.platform === 'win32' && process.arch === 'ia32' ? 'MT-Aigis 32-bit' : 'MT-Aigis';
+const profile = path.join(scratch, product);
+const legacyCredentials = path.join(profile, 'credentials.json');
+const legacyVault = JSON.stringify(vaultFixtures.embeddedKeyV2);
+fs.mkdirSync(profile);
+fs.writeFileSync(legacyCredentials, legacyVault);
 app.commandLine.appendSwitch('preview-update-progress');
 app.commandLine.appendSwitch('host-resolver-rules', 'MAP * ~NOTFOUND');
 app.commandLine.appendSwitch('disable-gpu');
@@ -86,8 +93,11 @@ async function smoke() {
   if (config.storage.temporary) {
     assert.equal(await run("document.getElementById('storage-notice').hidden"), false);
     assert.equal((await run("window.mtAigis.invoke('vault:status')")).available, false);
-  } else if (config.telemetry.consent === null) {
-    await run("window.mtAigis.invoke('telemetry:consent', false)");
+    assert.equal(fs.readFileSync(legacyCredentials, 'utf8'), legacyVault);
+  } else {
+    assert.deepEqual(await run("window.mtAigis.invoke('vault:edit-data')"), vaultFixtures.credentials);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(profile, 'secure', 'vault.json'), 'utf8')).keySource, 'user');
+    if (config.telemetry.consent === null) await run("window.mtAigis.invoke('telemetry:consent', false)");
   }
 
   const changeSelect = (id, value) => run(`(() => {

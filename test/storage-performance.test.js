@@ -7,14 +7,15 @@ const vm = require('node:vm');
 
 const root = path.join(__dirname, '..');
 
-function loadWithFs(file, fakeFs, extras = {}) {
+function loadWithFs(file, fakeFs, { execFileSync, ...globals } = {}) {
   const context = vm.createContext({
     module: { exports: {} }, Buffer,
     require(name) {
       if (name === 'fs') return fakeFs;
+      if (name === 'child_process' && execFileSync) return { execFileSync };
       return require(name.startsWith('.') ? path.resolve(root, path.dirname(file), name) : name);
     },
-    ...extras,
+    ...globals,
   });
   vm.runInContext(fs.readFileSync(path.join(root, file), 'utf8'), context);
   return context.module.exports;
@@ -32,13 +33,7 @@ test('reuses a verified configuration key across saves and decryptions', () => {
   };
   const exports = loadWithFs('lib/secure-config.js', fakeFs, {
     process: { platform: 'darwin' },
-    require(name) {
-      if (name === 'fs') return fakeFs;
-      if (name === 'child_process') return {
-        execFileSync() { keychainReads++; return Buffer.alloc(32, 7).toString('base64'); },
-      };
-      return require(name);
-    },
+    execFileSync() { keychainReads++; return Buffer.alloc(32, 7).toString('base64'); },
   });
   const store = new exports.SecureConfigStore('/virtual/config');
   for (let i = 0; i < 10; i++) store.save({ ...exports.defaultConfig(), fixture: i });
@@ -80,13 +75,7 @@ function configKeyFixture(platform, legacy) {
   };
   const exports = loadWithFs('lib/secure-config.js', fakeFs, {
     process: { platform },
-    require(name) {
-      if (name === 'fs') return fakeFs;
-      if (name === 'child_process') return {
-        execFileSync() { keyReads++; return availableKey.toString('base64'); },
-      };
-      return require(name);
-    },
+    execFileSync() { keyReads++; return availableKey.toString('base64'); },
   });
   const plain = Buffer.from(JSON.stringify({ ...exports.defaultConfig(), fixture: 'original' }));
   let original;
@@ -160,14 +149,10 @@ test('never creates or replaces a key when the existing configuration cannot be 
     const failure = Object.assign(new Error('fixture keychain unavailable'), { status });
     const exports = loadWithFs('lib/secure-config.js', fakeFs, {
       process: { platform: 'darwin' },
-      require(name) {
-        if (name === 'fs') return fakeFs;
-        if (name === 'child_process') return { execFileSync(_command, args) {
-          calls.push(args);
-          if (args[0] === 'find-generic-password') throw failure;
-          return '';
-        } };
-        return require(name);
+      execFileSync(_command, args) {
+        calls.push(args);
+        if (args[0] === 'find-generic-password') throw failure;
+        return '';
       },
     });
     const original = Buffer.from(JSON.stringify(exports.encryptEnvelope(
@@ -192,13 +177,9 @@ test('uses an existing local fallback key without creating a replacement keychai
   };
   const exports = loadWithFs('lib/secure-config.js', fakeFs, {
     process: { platform: 'darwin' },
-    require(name) {
-      if (name === 'fs') return fakeFs;
-      if (name === 'child_process') return { execFileSync(_command, args) {
-        calls.push(args);
-        throw Object.assign(new Error('fixture keychain unavailable'), { status: 36 });
-      } };
-      return require(name);
+    execFileSync(_command, args) {
+      calls.push(args);
+      throw Object.assign(new Error('fixture keychain unavailable'), { status: 36 });
     },
   });
   disk.set('/virtual/config/master.key', key);
@@ -224,20 +205,16 @@ test('creates a first-run key only for a missing keychain item, without updating
     };
     const exports = loadWithFs('lib/secure-config.js', fakeFs, {
       process: { platform: 'darwin' },
-      require(name) {
-        if (name === 'fs') return fakeFs;
-        if (name === 'child_process') return { execFileSync(_command, args) {
-          calls.push(args);
-          if (args[0] === 'find-generic-password') {
-            if (keychainKey) return keychainKey;
-            throw Object.assign(new Error('fixture keychain lookup'), { status });
-          }
-          assert.equal(args[0], 'add-generic-password');
-          assert.equal(args.includes('-U'), false);
-          keychainKey = args[args.indexOf('-w') + 1];
-          return '';
-        } };
-        return require(name);
+      execFileSync(_command, args) {
+        calls.push(args);
+        if (args[0] === 'find-generic-password') {
+          if (keychainKey) return keychainKey;
+          throw Object.assign(new Error('fixture keychain lookup'), { status });
+        }
+        assert.equal(args[0], 'add-generic-password');
+        assert.equal(args.includes('-U'), false);
+        keychainKey = args[args.indexOf('-w') + 1];
+        return '';
       },
     });
     const store = new exports.SecureConfigStore('/virtual/config');
@@ -271,13 +248,7 @@ test('rejects unsupported configuration envelopes before requesting a key', () =
   const fakeFs = { mkdirSync() {}, chmodSync() {} };
   const { SecureConfigStore } = loadWithFs('lib/secure-config.js', fakeFs, {
     process: { platform: 'darwin' },
-    require(name) {
-      if (name === 'fs') return fakeFs;
-      if (name === 'child_process') return {
-        execFileSync() { keyRequests++; return Buffer.alloc(32, 7).toString('base64'); },
-      };
-      return require(name);
-    },
+    execFileSync() { keyRequests++; return Buffer.alloc(32, 7).toString('base64'); },
   });
   const store = new SecureConfigStore('/virtual/config');
   assert.throws(() => store.decryptEnvelope({ version: 999, algorithm: 'aes-256-gcm' }), /Unsupported encrypted config format/);
@@ -285,18 +256,23 @@ test('rejects unsupported configuration envelopes before requesting a key', () =
 });
 
 test('reads vault data once per status and includes it only for internal callers', () => {
+  const vaultPath = '/virtual/vault.json';
   let reads = 0;
   let content = '{"email":"fixture@example.test","password":"fixture-password","twofa":""}';
   let temporary = '';
   const fakeFs = {
     mkdirSync() {}, chmodSync() {}, existsSync() { return true; },
     statSync() { return { mtime: new Date(0) }; },
-    readFileSync() { reads++; return content; },
+    readFileSync(file) {
+      if (file !== vaultPath) return temporary;
+      reads++;
+      return content;
+    },
     writeFileSync(_file, data) { temporary = data; },
     renameSync() { content = temporary; },
   };
   const { PlainVault } = loadWithFs('lib/plain-vault.js', fakeFs);
-  const vault = new PlainVault('/virtual/vault.json');
+  const vault = new PlainVault(vaultPath, () => Buffer.alloc(32, 7));
   for (let i = 0; i < 60; i++) {
     const status = vault.status(true);
     assert.equal(status.data.password, 'fixture-password');

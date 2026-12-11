@@ -65,14 +65,14 @@ test('renders a failed plaintext migration as a read failure while preserving th
     Buffer, module: { exports: {} },
     require(name) {
       if (name === 'fs') return fakeFs;
-      if (name === './secure-config') return require('../lib/secure-config');
+      if (name === './aes-gcm-v2') return require('../lib/aes-gcm-v2');
       return require(name);
     },
   });
   vm.runInContext(fs.readFileSync(path.join(root, 'lib/plain-vault.js'), 'utf8'), moduleContext);
   const { PlainVault, emptyVault } = moduleContext.module.exports;
   const model = vm.createContext({
-    vault: new PlainVault('/virtual/vault.json'), emptyVault,
+    vault: new PlainVault('/virtual/vault.json', () => Buffer.alloc(32, 7)), emptyVault,
     existingLegacyCredentialFiles() { return []; },
     maskSecret() { assert.fail('failed migration must not expose a password'); },
     currentTotp() { return '-'; },
