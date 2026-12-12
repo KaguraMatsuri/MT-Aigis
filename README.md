@@ -13,7 +13,7 @@
 | --- | --- | --- |
 | macOS 15+ | Apple Silicon | `.dmg` or `.zip` |
 | Windows 10 22H2 and Windows 11 | x64 and ARM64 | Matching `win-x64-setup.exe` or `win-arm64-setup.exe` |
-| Windows 10 22H2 (32-bit) | x86, separate compatibility release | `win-ia32-setup.exe` from a `v…-winx86` release |
+| Windows 10 22H2 (32-bit) | x86 | `win-ia32-setup.exe` |
 | Ubuntu 22.04, 24.04 and 26.04 LTS, Debian 12 and 13 | x64 | `.deb` |
 | Arch Linux | x64 | `.pkg.tar.zst` |
 
@@ -48,8 +48,17 @@
 
 ### 安装提示
 
-- Ubuntu / Debian: `sudo apt install ./MT-Aigis-*-linux-x64.deb`
-- Arch Linux: `sudo pacman -U ./MT-Aigis-*-linux-x64.pkg.tar.zst`
+Ubuntu / Debian:
+
+```bash
+sudo apt install ./MT-Aigis-*-linux-x64.deb
+```
+
+Arch Linux:
+
+```bash
+sudo pacman -U ./MT-Aigis-*-linux-x64.pkg.tar.zst
+```
 
 MacOS 提示软件已损坏, 请使用:
 
@@ -90,8 +99,17 @@ xattr -dr com.apple.quarantine /Applications/MT-Aigis.app
 
 ### 安裝提示
 
-- Ubuntu / Debian: `sudo apt install ./MT-Aigis-*-linux-x64.deb`
-- Arch Linux: `sudo pacman -U ./MT-Aigis-*-linux-x64.pkg.tar.zst`
+Ubuntu / Debian:
+
+```bash
+sudo apt install ./MT-Aigis-*-linux-x64.deb
+```
+
+Arch Linux:
+
+```bash
+sudo pacman -U ./MT-Aigis-*-linux-x64.pkg.tar.zst
+```
 
 MacOS 提示軟體已損毀, 請使用:
 
@@ -132,8 +150,17 @@ If you need anything, feel free to reach me through NGA, Tieba, or QQ (128396219
 
 ### Installation Note
 
-- Ubuntu / Debian: `sudo apt install ./MT-Aigis-*-linux-x64.deb`
-- Arch Linux: `sudo pacman -U ./MT-Aigis-*-linux-x64.pkg.tar.zst`
+Ubuntu / Debian:
+
+```bash
+sudo apt install ./MT-Aigis-*-linux-x64.deb
+```
+
+Arch Linux:
+
+```bash
+sudo pacman -U ./MT-Aigis-*-linux-x64.pkg.tar.zst
+```
 
 If macOS reports that the app is damaged, use:
 
