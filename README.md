@@ -51,10 +51,6 @@
 - Ubuntu / Debian: `sudo apt install ./MT-Aigis-*-linux-x64.deb`
 - Arch Linux: `sudo pacman -U ./MT-Aigis-*-linux-x64.pkg.tar.zst`
 
-应用内更新会下载并校验对应的包. 安装由系统包管理器完成.
-
-Linux 使用系统密钥环保存密码和登录状态. 新配置在密钥环不可用时会进入临时会话, 允许手动登录和配置. 已有加密配置无法解锁时, 游戏连接会暂停, 解锁密钥环后重启即可重试.
-
 macOS 提示软件已损坏. 请知晓: 本版未经过 Apple 公证. 从本项目发布页下载并核对 SHA-256 校验值后, 可以执行以下命令.
 
 ```bash
@@ -97,10 +93,6 @@ xattr -dr com.apple.quarantine /Applications/MT-Aigis.app
 - Ubuntu / Debian: `sudo apt install ./MT-Aigis-*-linux-x64.deb`
 - Arch Linux: `sudo pacman -U ./MT-Aigis-*-linux-x64.pkg.tar.zst`
 
-程式會下載並驗證對應的更新套件. 安裝由系統套件管理員完成.
-
-Linux 使用系統密鑰圈保存密碼及登入狀態. 新設定在密鑰圈無法使用時採用暫時工作階段, 仍可手動登入及設定. 既有加密設定無法解鎖時會暫停遊戲連線, 解鎖密鑰圈並重新啟動即可重試.
-
 macOS 提示軟體已損毀. 請知悉: 本版本未經 Apple 公證. 從本專案發行頁面下載並核對 SHA-256 校驗值後, 可以執行以下指令.
 
 ```bash
@@ -142,10 +134,6 @@ If you need anything, feel free to reach me through NGA, Tieba, or QQ (128396219
 
 - Ubuntu / Debian: `sudo apt install ./MT-Aigis-*-linux-x64.deb`
 - Arch Linux: `sudo pacman -U ./MT-Aigis-*-linux-x64.pkg.tar.zst`
-
-The app verifies update downloads and leaves installation to the package manager.
-
-Linux uses the system keyring for saved credentials and sessions. A fresh profile can use temporary settings and manual sign-in when a keyring is unavailable. If an existing encrypted profile cannot be unlocked, the game connection pauses until the keyring is available and the app restarts.
 
 If macOS reports that the app is damaged, please note that this release has not been notarized by Apple. Download it from the project's release page and verify the SHA-256 checksum before running the command below.
 
