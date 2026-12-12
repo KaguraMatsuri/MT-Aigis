@@ -82,8 +82,10 @@ function clipboardHarness() {
   let text = '', nextTimer = 0;
   const context = vm.createContext({
     clipboardClearTimer: null,
-    clipboard: { writeText(value) { text = value; }, readText() { return text; } },
+    clipboardTask: Promise.resolve(),
+    clipboard: { async writeText(value) { text = value; }, async readText() { return text; } },
     vault: { load: () => ({ email: 'fixture@example.test', password: 'fixture-password', twofa: '' }) },
+    isWindowControlSender: () => true,
     currentTotp: () => '123456', debugLog(...args) { logs.push(args); },
     setTimeout(callback, delay) { const id = ++nextTimer; timers.set(id, { callback, delay }); return id; },
     clearTimeout(id) { timers.delete(id); },
@@ -91,38 +93,39 @@ function clipboardHarness() {
   });
   vm.runInContext(
     section('function writeClipboardText(', "ipcMain.handle('config:get'") +
-    section("ipcMain.handle('vault:copy'", 'function assertTrustedAutofillFrame(') +
+    section('function requireVault(', 'function assertTrustedAutofillFrame(') +
     section("ipcMain.handle('clipboard:write'", "ipcMain.handle('sidebar:toggle'"), context,
   );
   return {
     context, timers, handlers, logs,
     get text() { return text; }, set text(value) { text = value; },
-    expire() { const [id, timer] = [...timers][0]; timers.delete(id); timer.callback(); },
+    expire() { const [id, timer] = [...timers][0]; timers.delete(id); return timer.callback(); },
   };
 }
 
-test('clears only the password it copied and preserves later clipboard content', () => {
+test('clears only the password it copied and preserves later clipboard content', async () => {
   const h = clipboardHarness(), copy = field => h.handlers.get('vault:copy')({}, field);
-  assert.equal(copy('password'), true);
+  assert.equal(await copy('password'), true);
   assert.equal(h.text, 'fixture-password');
   assert.equal([...h.timers.values()][0].delay, 60000);
-  h.expire(); assert.equal(h.text, '');
-  copy('password'); h.text = 'copied by another app'; h.expire();
+  await h.expire(); assert.equal(h.text, '');
+  await copy('password'); h.text = 'copied by another app'; await h.expire();
   assert.equal(h.text, 'copied by another app');
   for (const [channel, value] of [['vault:copy', 'email'], ['copy:text', 'other text'], ['clipboard:write', 'new value']]) {
-    copy('password'); h.handlers.get(channel)({}, value);
+    await copy('password'); await h.handlers.get(channel)({}, value);
     assert.equal(h.timers.size, 0);
     assert.notEqual(h.text, '');
   }
-  copy('password'); copy('password'); assert.equal(h.timers.size, 1);
-  h.expire(); assert.equal(h.text, '');
+  await Promise.all([copy('password'), copy('password')]);
+  assert.equal(h.timers.size, 1);
+  await h.expire(); assert.equal(h.text, '');
 });
 
-test('clipboard cleanup failures neither escape the timer nor log the copied password', () => {
+test('clipboard cleanup failures neither escape the timer nor log the copied password', async () => {
   const h = clipboardHarness();
-  h.handlers.get('vault:copy')({}, 'password');
-  h.context.clipboard.readText = () => { throw new Error('fixture-password'); };
-  assert.doesNotThrow(() => h.expire());
+  await h.handlers.get('vault:copy')({}, 'password');
+  h.context.clipboard.readText = async () => { throw new Error('fixture-password'); };
+  await assert.doesNotReject(h.expire());
   assert.equal(JSON.stringify(h.logs).includes('fixture-password'), false);
 });
 

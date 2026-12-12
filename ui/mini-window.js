@@ -4,6 +4,7 @@
   const eye = document.getElementById('mini-reveal');
   const slider = document.getElementById('mini-opacity');
   const output = document.getElementById('mini-opacity-value');
+  const controls = slider.parentElement;
   const volume = document.getElementById('game-volume');
   const volumeControls = volume.closest('.volume-control');
   const regularVolumeSlot = volumeControls.parentElement;
@@ -30,7 +31,13 @@
     if (opacityFrame) cancelAnimationFrame(opacityFrame);
     opacityFrame = 0;
     draggingOpacity = false;
-    eye.disabled = !state;
+    const hover = !!state && state.desktop?.miniHover !== false;
+    const opacity = !!state && state.desktop?.miniOpacity !== false;
+    eye.disabled = !hover;
+    eye.hidden = !hover;
+    slider.hidden = !opacity;
+    output.hidden = !opacity;
+    controls.hidden = !hover && !opacity;
     if (!state) return;
     slider.value = state.opacity;
     output.value = state.opacity + '%';
@@ -63,7 +70,7 @@
     });
   });
   function startDrag(event) {
-    if (!miniState || event.button !== 0) return;
+    if (!miniState || miniState.desktop?.miniHover === false || event.button !== 0) return;
     event.currentTarget.setPointerCapture(event.pointerId);
     draggingOpacity = true;
     update({ draggingOpacity: true });

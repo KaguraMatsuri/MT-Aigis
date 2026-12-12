@@ -7,7 +7,8 @@ const test = require('node:test');
 const { pathToFileURL } = require('node:url');
 const vm = require('node:vm');
 const { createMiniWindowControls } = require('../lib/mini-window');
-const { isAdaptedPage, DEFAULT_URL } = require('../lib/navigation');
+const { getDesktopCapabilities } = require('../lib/desktop-platform');
+const { isAdaptedPage, isWebUrl, DEFAULT_URL } = require('../lib/navigation');
 const { defaultConfig, SecureConfigStore } = require('../lib/secure-config');
 
 class TestWindow extends EventEmitter {
@@ -49,6 +50,7 @@ class TestWindow extends EventEmitter {
     };
   }
   getBounds() { return { ...this.bounds }; }
+  getContentBounds() { return this.getBounds(); }
   getNormalBounds() { return this.getBounds(); }
   setBounds(bounds) {
     this.bounds = { ...bounds };
@@ -231,7 +233,7 @@ function section(start, end) {
   return source.slice(first, last);
 }
 
-function hostFixture(t, { config = defaultConfig(), store = { save() {} } } = {}) {
+function hostFixture(t, { config = defaultConfig(), store = { save() {} }, desktop = getDesktopCapabilities('darwin') } = {}) {
   const app = new EventEmitter();
   const mainWindow = new TestWindow({ width: 1320, height: 760, minWidth: 900, minHeight: 620 });
   mainWindow.webContents.mainFrame.url = pathToFileURL(path.join(root, 'ui', 'index.html')).href;
@@ -253,8 +255,10 @@ function hostFixture(t, { config = defaultConfig(), store = { save() {} } } = {}
   const handlers = new Map();
   const context = vm.createContext({
     path, pathToFileURL, __dirname: root, process: { platform: 'darwin' }, TOP_BAR_H: 48,
+    DESKTOP: desktop, quitFlushComplete: false, flushSessionData: () => Promise.resolve(),
     BOTTOM_BAR_H: 52, SIDEBAR_OPEN_WIDTH: 360, SIDEBAR_CLOSED_WIDTH: 44, sidebarCollapsed: false,
-    mainWindow, gameView, overlayView, currentConfig: config, store, setTimeout, clearTimeout,
+    mainWindow, gameView, overlayView, currentConfig: config,
+    store: { getStatus: () => ({ healthy: true }), ...store }, setTimeout, clearTimeout,
     app, miniWindowMode: null, miniWindowTask: null, miniWindowOpacity: 100,
     gameContentReady: true, gameContentSize: { width: 960, height: 640 }, gameContentEpoch: 0,
     gameViewLoadingMasked: false, gameViewFallbackHidden: false,
@@ -263,7 +267,7 @@ function hostFixture(t, { config = defaultConfig(), store = { save() {} } } = {}
       getDisplayMatching() { return { workArea: { x: 0, y: 24, width: 1600, height: 900 } }; },
       getCursorScreenPoint() { return { x: 0, y: 0 }; },
     },
-    isGameUrl: isAdaptedPage, createMiniWindowControls,
+    isGameUrl: isAdaptedPage, isWebUrl, createMiniWindowControls,
     sendToRenderer(channel, state) { mainWindow.webContents.send(channel, state); },
     stopGameClicker() {}, updateLayout() { context.applyGameViewBounds(); }, debugLog() {},
     BrowserWindow: class { constructor() { assert.fail('Compact mode must reuse the existing window'); } },
@@ -273,7 +277,7 @@ function hostFixture(t, { config = defaultConfig(), store = { save() {} } } = {}
     section('function canOpenMiniWindow(', 'function createGameView('),
     section('function applyGameViewBounds(', 'function attachNavigationHandlers('),
     section('function isWindowControlSender(', "ipcMain.handle('browser:custom-url:set'"),
-    section("  mainWindow.on('close',", "  mainWindow.on('closed',"),
+    section('  const window = mainWindow;\n  let closeFlushed', "  mainWindow.on('closed',"),
     section("  app.on('activate',", "\n});\n\napp.on('window-all-closed'"),
   ].join('\n'), context);
   t.after(() => context.miniWindowMode?.controls.dispose());
@@ -330,6 +334,69 @@ test('resizes and restores the same window without moving the live game or overl
   assert.deepEqual(window.contentView.children, [gameView, overlayView]);
   assert.equal(gameView.webContents.listenerCount('before-mouse-event'), 0);
   assert.deepEqual(window.messages.at(-1), { channel: 'window:mini:state', state: null });
+});
+
+test('Windows and X11 can enter mini mode from login and custom web pages, including from maximized', async t => {
+  for (const desktop of [getDesktopCapabilities('win32'), getDesktopCapabilities('linux', { XDG_SESSION_TYPE: 'x11' })]) {
+    const h = hostFixture(t, { desktop });
+    h.context.gameContentReady = false;
+    h.context.gameContentSize = null;
+    h.mainWindow.maximize();
+    for (const url of ['https://accounts.dmm.com/service/login/', 'https://example.test/']) {
+      h.gameView.webContents.getURL = () => url;
+      h.context.overlayState = { kind: 'app-update' };
+      assert.equal(await h.open(), false);
+      h.context.overlayState = null;
+      assert.equal(await h.open(), true);
+      assert.equal(h.mainWindow.isMaximized(), false);
+      assert.equal(await h.close(), true);
+      assert.equal(h.mainWindow.isMaximized(), true);
+    }
+    h.gameView.webContents.getURL = () => 'file:///not-a-web-page';
+    assert.equal(await h.open(), false);
+  }
+});
+
+test('supports manual mini mode on X11 and keeps the full window on Wayland', async (t) => {
+  const x11 = hostFixture(t, { desktop: getDesktopCapabilities('linux', { XDG_SESSION_TYPE: 'x11' }) });
+  x11.mainWindow.setOpacity = () => assert.fail('X11 mini mode never changes opacity');
+  x11.context.screen.getCursorScreenPoint = () => assert.fail('X11 mini mode never samples the cursor');
+  assert.equal(await x11.open(), true);
+  const controls = x11.controls({ opacity: 25, revealOnHover: true });
+  assert.equal(controls.opacity, 100);
+  assert.equal(controls.revealOnHover, false);
+  assert.equal(await x11.close(), true);
+  const wayland = hostFixture(t, { desktop: getDesktopCapabilities('linux', { WAYLAND_DISPLAY: 'wayland-0', DISPLAY: ':0' }) });
+  assert.equal(await wayland.open(), false);
+  assert.equal(wayland.mainWindow.getContentSize()[0], 1320);
+});
+
+test('waits for session persistence once before closing a regular window', async (t) => {
+  const h = hostFixture(t, { desktop: getDesktopCapabilities('win32') });
+  let finish;
+  let flushes = 0;
+  const storage = new Promise(resolve => { finish = resolve; });
+  h.context.flushSessionData = (reason) => {
+    assert.equal(reason, 'window-close');
+    flushes++;
+    return storage;
+  };
+  h.mainWindow.close();
+  h.mainWindow.close();
+  assert.equal(flushes, 1);
+  assert.equal(h.mainWindow.isDestroyed(), false);
+  finish();
+  await new Promise(setImmediate);
+  assert.equal(h.mainWindow.isDestroyed(), true);
+});
+
+test('a locked configuration cannot hide the recovery notice behind a loading mini window', async (t) => {
+  const h = hostFixture(t, { store: { getStatus: () => ({ healthy: false }) } });
+  h.context.gameViewLoadingMasked = true;
+  h.context.gameContentReady = false;
+  h.gameView.webContents.getURL = () => '';
+  assert.equal(await h.open(), false);
+  assert.equal(h.context.miniWindowMode, null);
 });
 
 test('switches while the same game view is still loading', async (t) => {

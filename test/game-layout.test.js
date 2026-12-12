@@ -162,10 +162,11 @@ function native(h, options = {}) {
   return { context, handlers, bounds, scripts, setSize(w, h) { size = [w, h]; }, get saves() { return saves; } };
 }
 
-function keyboard() {
+function keyboard(isMac = true) {
   let saves = 0;
   const context = vm.createContext({
     ZOOM_STEP: 0.1, ZOOM_MIN: 0.7, ZOOM_MAX: 2.5,
+    IS_MAC: isMac,
     currentConfig: { view: { zoomFactor: 1 } }, store: { save() { saves++; } }, applyGamePresentation() {}, stopGameClicker() {},
   });
   vm.runInContext([
@@ -238,6 +239,12 @@ test('handles zoom shortcuts once per press and keeps keyDown repeats', () => {
   assert.equal(h.context.getZoomFactor(), 1.3);
   h.context.handleBeforeInputEvent({ preventDefault() { assert.fail(); } }, { type: 'keyDown', key: '+' });
   assert.equal(h.saves, 3);
+  const windows = keyboard(false);
+  const input = { type: 'keyDown', key: '+' };
+  windows.context.handleBeforeInputEvent({ preventDefault() { assert.fail(); } }, { ...input, meta: true });
+  windows.context.handleBeforeInputEvent({ preventDefault() { assert.fail(); } }, { ...input, control: true, alt: true });
+  windows.context.handleBeforeInputEvent({ preventDefault() {} }, { ...input, control: true });
+  assert.equal(windows.context.getZoomFactor(), 1.1);
 });
 
 test('fits representative viewport sizes without changing the zoom or aspect-ratio rules', () => {

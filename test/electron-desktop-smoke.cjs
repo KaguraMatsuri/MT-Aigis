@@ -1,0 +1,180 @@
+const assert = require('node:assert/strict');
+const { spawnSync } = require('node:child_process');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const vaultFixtures = require('./fixtures/vault-formats.json');
+
+if (!process.versions.electron) {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'mt-aigis-desktop-smoke-'));
+  try {
+    const result = spawnSync(require('electron'), [...process.argv.slice(2), __filename], {
+      stdio: 'inherit',
+      env: { ...process.env, MT_AIGIS_SMOKE_DIRECTORY: directory },
+    });
+    if (result.error) throw result.error;
+    process.exitCode = result.status ?? 1;
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true, maxRetries: 3 });
+  }
+  return;
+}
+
+const { app, BrowserWindow, nativeTheme, screen } = require('electron');
+const root = path.join(__dirname, '..');
+const scratch = process.env.MT_AIGIS_SMOKE_DIRECTORY;
+const source = path.join(scratch, 'application');
+fs.mkdirSync(source);
+for (const entry of ['main.js', 'preload.js', 'lib', 'resources', 'ui']) {
+  fs.cpSync(path.join(root, entry), path.join(source, entry), { recursive: true });
+}
+fs.symlinkSync(path.join(root, 'node_modules'), path.join(source, 'node_modules'), process.platform === 'win32' ? 'junction' : 'dir');
+app.setPath('appData', scratch);
+const product = process.platform === 'win32' && process.arch === 'ia32' ? 'MT-Aigis 32-bit' : 'MT-Aigis';
+const profile = path.join(scratch, product);
+const legacyCredentials = path.join(profile, 'credentials.json');
+const legacyVault = JSON.stringify(vaultFixtures.embeddedKeyV2);
+fs.mkdirSync(profile);
+fs.writeFileSync(legacyCredentials, legacyVault);
+app.commandLine.appendSwitch('preview-update-progress');
+app.commandLine.appendSwitch('host-resolver-rules', 'MAP * ~NOTFOUND');
+app.commandLine.appendSwitch('disable-gpu');
+if (process.platform === 'darwin') {
+  app.setActivationPolicy('prohibited');
+  app.commandLine.appendSwitch('use-mock-keychain');
+  const fixtureKey = Buffer.alloc(32, 7).toString('base64');
+  fs.writeFileSync(path.join(scratch, 'security'), `#!/bin/sh\nprintf '%s\\n' ${fixtureKey}\n`, { mode: 0o700 });
+  process.env.PATH = `${scratch}${path.delimiter}${process.env.PATH}`;
+}
+
+BrowserWindow.prototype.show = function () {};
+BrowserWindow.prototype.focus = function () {};
+const ready = new Promise(resolve => app.once('browser-window-created', (_event, window) => {
+  window.webContents.once('did-finish-load', () => resolve(window));
+}));
+const deadline = setTimeout(() => {
+  console.error('Timed out waiting for the desktop smoke test.');
+  app.exit(1);
+}, 25000);
+app.once('will-quit', () => clearTimeout(deadline));
+process.once('unhandledRejection', error => {
+  console.error(error);
+  app.exit(1);
+});
+
+require(path.join(source, 'main.js'));
+
+async function until(check) {
+  const end = Date.now() + 4000;
+  while (!await check()) {
+    if (Date.now() > end) throw new Error('The desktop setting did not take effect.');
+    await new Promise(resolve => setTimeout(resolve, 35));
+  }
+}
+
+async function smoke() {
+  const window = await ready;
+  const { workAreaSize } = screen.getPrimaryDisplay();
+  const [width, height] = window.getSize();
+  assert.ok(width <= workAreaSize.width && height <= workAreaSize.height);
+  const run = code => window.webContents.executeJavaScript(code);
+  const config = await run("window.mtAigis.invoke('config:get')");
+  const mac = process.platform === 'darwin';
+  assert.equal(config.desktop.platform, process.platform);
+  assert.equal(config.storage.healthy, true);
+  if (process.env.MT_AIGIS_TEST_STORAGE) {
+    assert.equal(config.storage.backend, process.env.MT_AIGIS_TEST_STORAGE);
+  }
+  assert.equal(config.view.scrollMode, mac ? 'adjusted' : 'system');
+  assert.equal(config.view.darkFullscreen, true);
+  await until(() => run("!document.getElementById('scroll-mode').disabled"));
+  assert.equal(await run("document.body.hasAttribute('data-native-frame')"), !mac);
+  assert.equal(await run("document.getElementById('btn-mini-window').hidden"), !config.desktop.miniWindow);
+  assert.equal(await run("document.getElementById('scroll-mode').type"), 'checkbox');
+  assert.equal(await run("document.getElementById('scroll-mode').checked"), mac);
+  assert.equal(await run("document.getElementById('scroll-level').disabled"), !mac);
+  assert.equal(await run("document.getElementById('scroll-speed').classList.contains('hidden')"), false);
+  if (!mac) {
+    assert.equal(await run("!!document.querySelector('#btn-mini-window svg')"), true);
+    assert.equal(await run("!!document.querySelector('#mini-reveal svg')"), true);
+  }
+  if (config.storage.temporary) {
+    assert.equal(await run("document.getElementById('storage-notice').hidden"), false);
+    assert.equal((await run("window.mtAigis.invoke('vault:status')")).available, false);
+    assert.equal(fs.readFileSync(legacyCredentials, 'utf8'), legacyVault);
+  } else {
+    assert.deepEqual(await run("window.mtAigis.invoke('vault:edit-data')"), vaultFixtures.credentials);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(profile, 'secure', 'vault.json'), 'utf8')).keySource, 'user');
+    if (config.telemetry.consent === null) await run("window.mtAigis.invoke('telemetry:consent', false)");
+  }
+
+  const changeSelect = (id, value) => run(`(() => {
+    const input = document.getElementById(${JSON.stringify(id)});
+    input.value = ${JSON.stringify(value)};
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  })()`);
+  assert.equal(await run("document.getElementById('scroll-level').getAttribute('aria-labelledby')"), 'scroll-title');
+  for (const [language, label, speed] of [
+    ['zh', '滚动', '快速'], ['zh-Hant', '捲動', '快速'], ['en', 'Scroll', 'Fast'], ['ja', 'スクロール', '高速'],
+  ]) {
+    await changeSelect('language-select', language);
+    await until(() => run(`document.getElementById('scroll-title').textContent === ${JSON.stringify(label)}`));
+    assert.equal(await run("document.getElementById('scroll-level-label').textContent"), speed);
+    assert.equal(await run("document.getElementById('scroll-mode').checked"), mac);
+  }
+  await run("document.getElementById('scroll-mode').click()");
+  await until(() => run("!document.getElementById('scroll-mode').disabled"));
+  assert.equal(await run("document.getElementById('scroll-mode').checked"), !mac);
+  assert.equal(await run("document.getElementById('scroll-level').disabled"), mac);
+  const browser = await run("window.mtAigis.invoke('browser:state')");
+  assert.equal(browser.scrollMode, mac ? 'system' : 'adjusted');
+  assert.equal(await run("document.getElementById('scroll-title').textContent"), 'スクロール');
+  if (mac) {
+    await run("document.getElementById('scroll-mode').click()");
+    await until(() => run("!document.getElementById('scroll-level').disabled"));
+  }
+  if (!config.storage.temporary) {
+    const tempFile = path.join(profile, 'secure', 'config.enc.tmp');
+    fs.mkdirSync(tempFile);
+    try {
+      await changeSelect('scroll-level', '1');
+      await until(() => run("document.getElementById('scroll-level').value === '5'"));
+      assert.equal((await run("window.mtAigis.invoke('browser:state')")).scrollLevel, 5);
+    } finally {
+      fs.rmdirSync(tempFile);
+    }
+  }
+  await changeSelect('scroll-level', '2');
+  await until(async () => (await run("window.mtAigis.invoke('browser:state')")).scrollLevel === 2);
+
+  const debuggerSession = window.webContents.debugger;
+  debuggerSession.attach();
+  try {
+    await debuggerSession.sendCommand('Emulation.setEmulatedMedia', {
+      features: [{ name: 'prefers-reduced-motion', value: 'reduce' }],
+    });
+    await run("document.querySelector('.tab[data-page=settings]').click()");
+    assert.equal(await run("document.getElementById('dark-fullscreen-toggle').checked"), true);
+    assert.equal(await run("getComputedStyle(document.getElementById('page-settings')).animationName"), 'none');
+    assert.equal(await run("getComputedStyle(document.getElementById('sidebar')).transitionDuration"), '0s');
+  } finally {
+    debuggerSession.detach();
+  }
+
+  for (const theme of ['dark', 'light', 'system']) {
+    await changeSelect('color-mode-select', theme);
+    await until(() => nativeTheme.themeSource === theme);
+    await until(() => run(`matchMedia('(prefers-color-scheme: dark)').matches === ${nativeTheme.shouldUseDarkColors}`));
+  }
+  await new Promise(resolve => {
+    window.once('closed', resolve);
+    window.close();
+  });
+  console.log(`Desktop smoke test passed on ${process.platform}/${process.arch} using ${config.storage.temporary ? 'temporary storage' : 'protected storage'}.`);
+  app.quit();
+}
+
+smoke().catch(error => {
+  console.error(error);
+  app.exit(1);
+});

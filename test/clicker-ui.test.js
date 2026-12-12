@@ -108,6 +108,7 @@ function native(options = {}, driver) {
     clickerFrames: new Map(), clickerPointerHeld: false, clickerKeyHeld: false, clickerKeyActive: false, clickerKeySequence: 0,
     clickerWarningTask: null, clickerWarningAbort: null, clickerWarningRespond: null,
     normalizeZoomFactor() { return 1; }, normalizeScrollLevel() { return 5; },
+    normalizeScrollMode: require('../lib/desktop-platform').normalizeScrollMode,
     normalizeLanguage() { return 'auto'; }, normalizeCustomUrl() { return ''; },
     normalizeTelemetryConsent(value) { return value ?? null; }, isValidInstallationId() { return false; },
     effectiveLanguage() { return 'zh'; }, trustedGameNewsUrl(url) { return url || ''; },

@@ -266,7 +266,7 @@ function uiHarness() {
       const classes = new Set(id === 'page-game' ? ['active'] : []);
       let text = '';
       nodes.set(id, {
-        id, writes: 0, disabled: false, dataset: {},
+        id, writes: 0, disabled: false, dataset: {}, matches: () => false,
         get textContent() { return text; }, set textContent(value) { text = value; this.writes++; },
         classList: { contains: k => classes.has(k), remove: k => classes.delete(k),
           toggle(k, value) { if (value) classes.add(k); else classes.delete(k); } },
@@ -281,6 +281,7 @@ function uiHarness() {
     document, byId: node, sidebarScrolling: false, pingTasks: {}, networkStatus: null, networkStatusTask: null,
     pingFields: { a: node('ping-a'), b: node('ping-b'), c: node('ping-c'), d: node('ping-d') },
     t: key => key, errorText: error => error.message, formatBytes: String,
+    scrollLevelRequest: null, scrollModePending: false, updateScrollMode() {},
     applyCustomUrlState() {}, updateScrollControl() {}, refreshVault() {}, setRuntime() {},
     api: { invoke(channel) { calls.push(channel); return Promise.resolve({ title: 'fixture', diskBytes: 123, audioMuted: true }); } },
   });
@@ -293,6 +294,23 @@ function uiHarness() {
   ].join('\n'), context);
   return { context, node, document, calls };
 }
+
+test('browser polling preserves an active drag and pending scroll save, then resynchronizes', async () => {
+  const h = uiHarness();
+  const slider = h.node('scroll-level');
+  slider.value = '2';
+  h.context.updateScrollControl = level => { slider.value = String(level); };
+  slider.matches = selector => selector === ':active';
+  await h.context.refreshBrowserState(true);
+  assert.equal(slider.value, '2');
+  slider.matches = () => false;
+  h.context.scrollLevelRequest = Promise.resolve();
+  await h.context.refreshBrowserState(true);
+  assert.equal(slider.value, '2');
+  h.context.scrollLevelRequest = null;
+  await h.context.refreshBrowserState(true);
+  assert.equal(slider.value, '5');
+});
 
 test('suppresses hidden cache queries and DOM writes while keeping titlebar and mute state current', async () => {
   const h = uiHarness(); h.context.applySidebarState(true, false);

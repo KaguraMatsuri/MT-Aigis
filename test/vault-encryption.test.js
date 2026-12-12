@@ -3,9 +3,10 @@ const fs = require('node:fs');
 const path = require('node:path');
 const test = require('node:test');
 const vm = require('node:vm');
-const config = require('../lib/secure-config');
+const codec = require('../lib/aes-gcm-v2');
+const formats = require('./fixtures/vault-formats.json');
 
-const fixture = { email: 'fixture@example.test', password: 'fixture-password-密碼', twofa: 'JBSWY3DPEHPK3PXP' };
+const fixture = formats.credentials;
 const fixtureKey = Buffer.alloc(32, 7);
 const vaultPath = '/virtual/vault.json';
 
@@ -14,64 +15,79 @@ function harness(initialContent) {
   let reads = 0;
   let writes = 0;
   let failWrite = false;
-  let failRename = false;
+  let failRenameTo = '';
+  let corruptTemporary = false;
   if (initialContent !== undefined) disk.set(vaultPath, initialContent);
   const fakeFs = {
     mkdirSync() {}, chmodSync() {},
     existsSync(file) { return disk.has(file); },
-    readFileSync(file) { reads++; return disk.get(file); },
+    readFileSync(file) {
+      if (file === vaultPath) reads++;
+      return disk.get(file);
+    },
     statSync() { return { mtime: new Date(0) }; },
     writeFileSync(file, content, options) {
       assert.equal(options.mode, 0o600);
+      assert.equal(options.flag, 'wx');
+      assert.equal(options.flush, true);
       if (failWrite) throw new Error('fixture disk full');
-      writes++; disk.set(file, content);
+      writes++;
+      disk.set(file, corruptTemporary ? JSON.stringify(formats.userKeyV2) : content);
     },
     renameSync(from, to) {
-      if (failRename) throw new Error('fixture rename failure');
+      if (to === failRenameTo) throw new Error('fixture rename failure');
       disk.set(to, disk.get(from)); disk.delete(from);
     },
+    rmSync(file) { disk.delete(file); },
   };
   const context = vm.createContext({
     Buffer, module: { exports: {} },
     require(name) {
       if (name === 'fs') return fakeFs;
-      if (name === './secure-config') return config;
+      if (name === './aes-gcm-v2') return codec;
       return require(name);
     },
   });
   vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'lib/plain-vault.js'), 'utf8'), context);
-  const { PlainVault, emptyVault } = context.module.exports;
+  const { PlainVault } = context.module.exports;
   return {
-    disk, PlainVault, emptyVault,
-    vault: new PlainVault(vaultPath, fixtureKey),
-    reopen(key = fixtureKey) { return new PlainVault(vaultPath, key); },
-    defaultVault() { return new PlainVault(vaultPath); },
+    disk, PlainVault,
+    vault: new PlainVault(vaultPath, () => fixtureKey),
+    reopen(key = fixtureKey) { return new PlainVault(vaultPath, () => key); },
     get reads() { return reads; },
     get writes() { return writes; },
     failWrite(value) { failWrite = value; },
-    failRename(value) { failRename = value; },
+    failRenameTo(file) { failRenameTo = file; },
+    corruptTemporary() { corruptTemporary = true; },
   };
 }
 
 function legacyMigration(h) {
   const source = fs.readFileSync(path.join(__dirname, '..', 'main.js'), 'utf8');
-  const first = source.indexOf('function existingLegacyCredentialFiles(');
+  const first = source.indexOf('function openProfileVault(');
   const last = source.indexOf('function maskSecret(', first);
+  const importStart = source.indexOf("ipcMain.handle('vault:migrate-plaintext'");
+  const importEnd = source.indexOf("ipcMain.handle('vault:copy'", importStart);
+  const handlers = new Map();
   const context = vm.createContext({
     LEGACY_CREDENTIAL_FILES: ['/virtual/legacy.json', '/virtual/older.json'],
     fs: { existsSync(file) { return h.disk.has(file); } },
     PlainVault: h.PlainVault,
-    vault: h.defaultVault(),
-    emptyVault: h.emptyVault,
+    vault: h.reopen(),
+    store: { getOrCreateKey: () => fixtureKey },
+    ipcMain: { handle(channel, handler) { handlers.set(channel, handler); } },
+    requireVault: () => context.vault,
+    vaultViewModel: () => context.vault.status(true),
     logs: [],
     debugLog(...parts) { context.logs.push(parts); },
   });
   vm.runInContext(source.slice(first, last), context);
-  return context;
+  vm.runInContext(source.slice(importStart, importEnd), context);
+  return { context, importLegacy: handlers.get('vault:migrate-plaintext') };
 }
 
 test('automatically encrypts an existing plaintext vault without losing login or TOTP data', () => {
-  const h = harness(JSON.stringify(fixture));
+  const h = harness(JSON.stringify(formats.plain));
   assert.deepEqual(JSON.parse(JSON.stringify(h.vault.load())), fixture);
   const envelope = JSON.parse(h.disk.get(vaultPath));
   assert.equal(envelope.algorithm, 'aes-256-gcm');
@@ -82,13 +98,24 @@ test('automatically encrypts an existing plaintext vault without losing login or
   assert.equal(h.writes, 1);
 });
 
-test('uses the embedded client key without a password or keychain and remains readable across restarts', () => {
-  const h = harness(JSON.stringify(fixture));
-  assert.deepEqual(JSON.parse(JSON.stringify(h.defaultVault().load())), fixture);
-  assert.equal(JSON.parse(h.disk.get(vaultPath)).algorithm, 'aes-256-gcm');
-  assert.deepEqual(JSON.parse(JSON.stringify(h.defaultVault().load())), fixture);
-  assert.equal(h.writes, 1);
-});
+for (const [format, versions] of [
+  ['plain', 'v1.0.0.1, v1.1.0, v1.2.0'],
+  ['embeddedKeyV2', 'v1.3.0, v1.4.0, v1.5.0, v1.5.1, v1.6.0'],
+  ['userKeyV2', 'per-user vault v2'],
+]) {
+  test(`reads ${versions} through startup and preserves all credential fields`, () => {
+    const original = JSON.stringify(formats[format]);
+    const h = harness(original);
+    const { context } = legacyMigration(h);
+    context.migrateLegacyCredentials();
+    const updated = h.disk.get(vaultPath);
+    assert.equal(JSON.parse(updated).keySource, 'user');
+    assert.equal(h.writes, format === 'userKeyV2' ? 0 : 1);
+    assert.deepEqual(JSON.parse(JSON.stringify(h.reopen().load())), fixture);
+    context.migrateLegacyCredentials();
+    assert.equal(h.disk.get(vaultPath), updated);
+  });
+}
 
 test('migrates the legacy TOTP field and keeps encrypted status reads at one file read each', () => {
   const h = harness(JSON.stringify({ email: fixture.email, password: fixture.password, twoFactorCode: fixture.twofa }));
@@ -125,11 +152,21 @@ test('keeps the original plaintext file when migration cannot be written', () =>
 test('keeps the original plaintext file when atomic replacement fails', () => {
   const original = JSON.stringify(fixture);
   const h = harness(original);
-  h.failRename(true);
+  h.failRenameTo(vaultPath);
   assert.ok(h.vault.status().error);
   assert.equal(h.disk.get(vaultPath), original);
-  h.failRename(false);
+  assert.equal(h.disk.size, 1);
+  h.failRenameTo('');
   assert.equal(h.vault.load().password, fixture.password);
+});
+
+test('keeps original credentials if the replacement decodes to different values', () => {
+  const original = JSON.stringify({ ...fixture, password: 'different fixture' });
+  const h = harness(original);
+  h.corruptTemporary();
+  assert.match(h.vault.status().error, /could not be verified/);
+  assert.equal(h.disk.get(vaultPath), original);
+  assert.equal(h.disk.size, 1);
 });
 
 test('rejects tampering or a wrong key without replacing the encrypted vault', () => {
@@ -159,6 +196,17 @@ test('rejects unsupported encrypted formats instead of migrating them as empty p
   assert.equal(h.disk.get(vaultPath), original);
 });
 
+test('leaves unrecognized or malformed vault files intact during both load and save', () => {
+  for (const record of [{ version: 999 }, { unknown: {} }, { password: {} }, null, []]) {
+    const original = JSON.stringify(record);
+    const h = harness(original);
+    assert.ok(h.vault.status().error);
+    assert.throws(() => h.vault.save(fixture));
+    assert.equal(h.disk.get(vaultPath), original);
+    assert.equal(h.writes, 0);
+  }
+});
+
 test('rejects truncated authentication tags without rewriting the vault', () => {
   const h = harness();
   h.vault.save(fixture);
@@ -179,33 +227,63 @@ test('does not create a vault merely by checking a missing file', () => {
 test('automatically imports and encrypts existing legacy login credentials without re-entry', () => {
   const h = harness();
   h.disk.set('/virtual/legacy.json', JSON.stringify({ ...fixture, twoFactorCode: fixture.twofa, twofa: '' }));
-  const migration = legacyMigration(h);
-  migration.migrateLegacyCredentials();
-  assert.deepEqual(JSON.parse(JSON.stringify(h.defaultVault().load())), fixture);
+  const { context } = legacyMigration(h);
+  context.migrateLegacyCredentials();
+  assert.deepEqual(JSON.parse(JSON.stringify(h.vault.load())), fixture);
   assert.equal(JSON.parse(h.disk.get('/virtual/legacy.json')).algorithm, 'aes-256-gcm');
-  assert.equal(migration.readLegacyCredentials().password, fixture.password);
+  assert.equal(JSON.parse(h.disk.get('/virtual/legacy.json')).keySource, 'user');
+  assert.equal(context.readLegacyCredentials().password, fixture.password);
   const writes = h.writes;
-  migration.migrateLegacyCredentials();
+  context.migrateLegacyCredentials();
   assert.equal(h.writes, writes);
 });
 
 test('encrypts all legacy files while preserving an already-created current vault', () => {
   const h = harness();
-  h.defaultVault().save(fixture);
+  h.vault.save(fixture);
   h.disk.set('/virtual/legacy.json', JSON.stringify({ ...fixture, password: 'older-password' }));
   h.disk.set('/virtual/older.json', JSON.stringify({ ...fixture, password: 'oldest-password' }));
-  legacyMigration(h).migrateLegacyCredentials();
-  assert.equal(h.defaultVault().load().password, fixture.password);
+  legacyMigration(h).context.migrateLegacyCredentials();
+  assert.equal(h.vault.load().password, fixture.password);
   assert.equal(JSON.parse(h.disk.get('/virtual/legacy.json')).algorithm, 'aes-256-gcm');
   assert.equal(JSON.parse(h.disk.get('/virtual/older.json')).algorithm, 'aes-256-gcm');
+  assert.equal(JSON.parse(h.disk.get('/virtual/older.json')).keySource, 'user');
 });
 
 test('does not log credential contents when a legacy file is malformed', () => {
   const h = harness();
-  h.disk.set('/virtual/legacy.json', `{"password":"${fixture.password}" broken`);
-  const migration = legacyMigration(h);
-  migration.migrateLegacyCredentials();
-  assert.equal(migration.logs.length, 1);
-  assert.equal(JSON.stringify(migration.logs).includes(fixture.password), false);
-  assert.equal(h.defaultVault().exists(), false);
+  const original = `{"password":"${fixture.password}" broken`;
+  h.disk.set('/virtual/legacy.json', original);
+  const { context, importLegacy } = legacyMigration(h);
+  context.migrateLegacyCredentials();
+  assert.equal(context.logs.length, 1);
+  assert.equal(JSON.stringify(context.logs).includes(fixture.password), false);
+  assert.throws(() => importLegacy(), /No readable legacy credentials/);
+  assert.equal(h.vault.exists(), false);
+  assert.equal(h.disk.get('/virtual/legacy.json'), original);
+});
+
+test('imports readable credentials when a legacy file cannot be replaced', () => {
+  const h = harness();
+  const legacyPath = '/virtual/legacy.json';
+  const original = JSON.stringify(formats.embeddedKeyV2);
+  h.disk.set(legacyPath, original);
+  h.failRenameTo(legacyPath);
+  legacyMigration(h).context.migrateLegacyCredentials();
+  assert.deepEqual(JSON.parse(JSON.stringify(h.vault.load())), fixture);
+  assert.equal(JSON.parse(h.disk.get(vaultPath)).keySource, 'user');
+  assert.equal(h.disk.get(legacyPath), original);
+  assert.equal(h.disk.size, 2);
+});
+
+test('imports the first readable legacy credentials manually and preserves an existing vault', () => {
+  const h = harness();
+  h.disk.set('/virtual/legacy.json', JSON.stringify({ email: '' }));
+  h.disk.set('/virtual/older.json', JSON.stringify(formats.embeddedKeyV2));
+  const { importLegacy } = legacyMigration(h);
+  const imported = importLegacy();
+  assert.deepEqual(JSON.parse(JSON.stringify(imported.data)), fixture);
+  const updated = h.disk.get(vaultPath);
+  assert.throws(() => importLegacy(), /already exists/);
+  assert.equal(h.disk.get(vaultPath), updated);
 });

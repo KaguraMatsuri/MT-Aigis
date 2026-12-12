@@ -56,11 +56,11 @@ function native(entryUrl = DEFAULT_URL) {
   const context = vm.createContext({
     URL, gameView: view, gameContentReady: false, gameContentSize: null, gameContentEpoch: 0,
     gameViewLoadingMasked: true, gameViewFallbackHidden: false,
-    currentConfig: { telemetry: { consent: false } },
+    currentConfig: { view: { scrollMode: 'system' }, telemetry: { consent: false } },
     clickerFrames: new Map(), clickerWarningAbort: null,
     stopGameClicker() {}, syncGameClicker() {}, installGameClicker() {},
     containerFocusSource: containerSource, scrollSource: 'fixture-scroll-source',
-    getScrollLevel() { return 5; }, debugLog() {}, startAnonymousUsage() { assert.fail(); },
+    getScrollLevel() { return 5; }, debugLog() {}, sendToRenderer() {}, startAnonymousUsage() { assert.fail(); },
     isGameUrl: isAdaptedPage,
     applyGamePresentation() { presentations.push(context.gameContentSize); return Promise.resolve(); },
   });
@@ -79,7 +79,6 @@ function native(entryUrl = DEFAULT_URL) {
       url: options.url || 'https://drc1bk94f7rq8.cloudfront.net/00/html/aigis_all.html', calls,
       async executeJavaScript(code) {
         calls.push(code);
-        if (code === 'fixture-scroll-source') return { fresh: true };
         if (code.includes('.setLevel(')) {
           if (options.gate) await options.gate;
           return { gameSize: size };
@@ -161,8 +160,8 @@ test('caches geometry from the playable frame and only refreshes presentation wh
   const n = native(), f = n.frame({ width: 1280, height: 720 });
   await n.context.installGameFrameAdapter(f);
   assert.deepEqual(JSON.parse(JSON.stringify(n.context.gameContentSize)), { width: 1280, height: 720 });
-  assert.equal(f.calls.length, 2);
-  assert.match(f.calls[1], /await adapter\.whenReady\(\)/);
+  assert.equal(f.calls.length, 1);
+  assert.match(f.calls[0], /adapter\.setMode\("system"\)[\s\S]*await adapter\.whenReady\(\)/);
   assert.equal(n.presentations.length, 0);
   n.context.markGameContentReady(); await new Promise(setImmediate);
   assert.equal(n.presentations.length, 1);
@@ -196,7 +195,7 @@ test('waits inside the existing frame call before caching the initialized game s
     const pending = n.context.installGameFrameAdapter(frame);
     await new Promise(setImmediate);
     assert.equal(n.context.gameContentSize, null);
-    assert.equal(calls.length, 2);
+    assert.equal(calls.length, 1);
     if (abort) context.Module.onAbort();
     else {
       width = 960; height = 640;
@@ -206,7 +205,7 @@ test('waits inside the existing frame call before caching the initialized game s
     await pending;
     const size = JSON.parse(JSON.stringify(n.context.gameContentSize));
     assert.deepEqual(size, abort ? null : { width: 960, height: 640 });
-    assert.equal(calls.length, 2);
+    assert.equal(calls.length, 1);
   }
 });
 

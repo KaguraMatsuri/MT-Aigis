@@ -166,11 +166,13 @@ app.whenReady().then(async () => {
     return until(async () => {
       const result = await snapshot();
       return result.length === 3 && result.every(frame => frame.assets === 3 && frame.framesRun > 5 &&
-        frame.visibility === 'visible' && !frame.paused && !frame.videoPaused && frame.rms > 0) && result;
+        frame.visibility === 'visible' && !frame.paused && !frame.videoPaused && frame.rms > 0 &&
+        frame.routedRms > 0.12) && result;
     }, 'nested game frames must load in the background');
   }
   await contents.loadURL(gameUrl);
   const initial = await loaded();
+  const initialRms = new Map(initial.map(frame => [frame.host, frame.routedRms]));
   assert.ok(initial.every(frame => frame.effective === 0.8 && frame.detached === 0.6 && frame.routed === 0.8));
   for (const volume of [25, 0, 100]) {
     await window.webContents.executeJavaScript(`byId('game-volume').value = '${volume}';
@@ -181,12 +183,11 @@ app.whenReady().then(async () => {
       return frames.every(frame => Math.abs(frame.gain - volume / 100) < 0.0001 &&
         frame.rms <= 0.8 * volume / 100 + 0.0001) && frames;
     }, 'audio gain settling');
-    for (let i = 0; i < result.length; i++) {
-      const frame = result[i];
+    for (const frame of result) {
       assert.equal(frame.volume, 0.8); assert.equal(frame.effective, 0.8 * volume / 100);
       assert.equal(frame.detached, 0.6 * volume / 100); assert.equal(frame.routed, 0.8);
       assert.equal(frame.video, volume / 100);
-      const expected = initial[i].routedRms * volume / 100;
+      const expected = initialRms.get(frame.host) * volume / 100;
       assert.ok(Math.abs(frame.routedRms - expected) < 0.012, JSON.stringify(frame));
     }
     assert.equal(JSON.parse(fs.readFileSync(stateFile)).view.audioVolume, volume);

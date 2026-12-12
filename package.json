@@ -1,20 +1,27 @@
 {
   "name": "mt-aigis",
-  "version": "1.6.0",
+  "version": "1.7.0",
   "author": "No.zomu (KaguraMatsuri)",
   "license": "MIT",
-  "description": "千年战争Aigis macOS Client",
+  "description": "Unofficial Millennium War Aigis desktop client",
+  "homepage": "https://github.com/KaguraMatsuri/MT-Aigis",
+  "desktopName": "mt-aigis.desktop",
   "main": "main.js",
   "scripts": {
     "test": "node --test test/*.test.js",
+    "test:desktop": "node test/electron-desktop-smoke.cjs",
     "start": "electron .",
     "release:manifest": "node scripts/prepare-release-manifest.js dist/latest-mac.yml",
     "release:verify": "node scripts/verify-release-artifacts.js dist/latest-mac.yml dist",
+    "dist:win:x64": "electron-builder --win nsis --x64 --publish never",
+    "dist:win:arm64": "electron-builder --win nsis --arm64 --publish never",
+    "dist:win:ia32": "node scripts/build-windows-legacy.js",
+    "dist:linux": "electron-builder --linux deb pacman --x64 --publish never",
     "dist:mac": "DEVELOPER_DIR=${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer} PATH=${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}/usr/bin:$PATH electron-builder --mac --arm64",
     "dist:dir": "DEVELOPER_DIR=${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer} PATH=${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}/usr/bin:$PATH electron-builder --dir --mac --arm64 -c.mac.identity=null"
   },
   "devDependencies": {
-    "electron": "^42.11.16",
+    "electron": "45.7.0",
     "electron-builder": "^26.15.3"
   },
   "build": {
@@ -50,12 +57,14 @@
       "!**/vault.json",
       "!**/vault.md",
       "!**/config.enc",
-      "!**/master.key"
+      "!**/master.key",
+      "!**/desktop-key.enc"
     ],
     "mac": {
       "category": "public.app-category.games",
       "icon": "resources/MT-Aigis.icon",
-      "bundleVersion": "1.6.0",
+      "bundleVersion": "1.7.0",
+      "minimumSystemVersion": "15.0",
       "executableName": "MT-Aigis",
       "target": [
         {
@@ -71,6 +80,42 @@
           ]
         }
       ]
+    },
+    "win": {
+      "icon": "resources/icon.png",
+      "target": "nsis"
+    },
+    "nsis": {
+      "artifactName": "MT-Aigis-${version}-win-${arch}-setup.${ext}",
+      "buildUniversalInstaller": false,
+      "installerLanguages": ["en_US", "zh_CN", "zh_TW", "ja_JP"],
+      "oneClick": false,
+      "perMachine": false,
+      "include": "scripts/windows-installer.nsh"
+    },
+    "linux": {
+      "target": ["deb", "pacman"],
+      "icon": "resources/icon.png",
+      "executableName": "mt-aigis",
+      "syncDesktopName": true,
+      "category": "Game",
+      "synopsis": "Millennium War Aigis desktop client",
+      "maintainer": "No.zomu (KaguraMatsuri) <SeaRoach@proton.me>"
+    },
+    "deb": {
+      "artifactName": "MT-Aigis-${version}-linux-x64.deb",
+      "packageCategory": "games",
+      "depends": [
+        "libgtk-3-0t64 | libgtk-3-0", "libasound2t64 | libasound2", "libnss3", "libgbm1",
+        "libxss1", "libsecret-1-0", "xdg-utils"
+      ],
+      "recommends": []
+    },
+    "pacman": {
+      "artifactName": "MT-Aigis-${version}-linux-x64.pkg.tar.zst",
+      "compression": "zstd",
+      "fpm": ["--description", "Unofficial Millennium War Aigis desktop client"],
+      "depends": ["gtk3", "alsa-lib", "nss", "mesa", "libxss", "libsecret", "xdg-utils"]
     },
     "dmg": {
       "title": "MT-Aigis",

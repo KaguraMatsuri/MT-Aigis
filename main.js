@@ -8,6 +8,7 @@ const {
   screen,
   shell,
   nativeTheme,
+  safeStorage,
 } = require('electron');
 const log = require('electron-log/main');
 const crypto = require('crypto');
@@ -21,6 +22,8 @@ const { pathToFileURL } = require('node:url');
 
 const { SecureConfigStore, defaultConfig } = require('./lib/secure-config');
 const { PlainVault, emptyVault } = require('./lib/plain-vault');
+const { createDesktopKeyProvider } = require('./lib/desktop-key');
+const { chromeUserAgent, getDesktopCapabilities, normalizeScrollMode } = require('./lib/desktop-platform');
 const { installGameBackgroundActivity } = require('./lib/game-background');
 const { getGameProxyConfig } = require('./lib/game-proxy');
 const { createMiniWindowControls } = require('./lib/mini-window');
@@ -43,6 +46,11 @@ const {
   normalizeGithubRelease,
   resolveUpdateAssetUrl,
 } = require('./lib/update-notification');
+const {
+  desktopUpdateTarget, legacyUpdatesAvailable, LEGACY_TAG_SUFFIX, manifestName, readLinuxDistribution,
+  updateManifestUrl, validateDesktopManifest,
+} = require('./lib/update-targets');
+const { verifyWindowsInstaller } = require('./lib/windows-installer');
 const {
   buildGameNewsDiskCache,
   GAME_NEWS_LIST_URL,
@@ -69,19 +77,28 @@ const SIDEBAR_OPEN_WIDTH = 360;
 const SIDEBAR_CLOSED_WIDTH = 44;
 const SIDEBAR_TRANSITION_TIMEOUT = 600;
 const VIEW_PARTITION = 'persist:mt-aigis-view';
+const TEMPORARY_VIEW_PARTITION = 'mt-aigis-temporary';
 const CHROME_VERSION = process.versions.chrome || '144.0.0.0';
-const CHROME_UA = `Mozilla/5.0 (Macintosh; Apple Silicon Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${CHROME_VERSION} Safari/537.36`;
+const CHROME_UA = chromeUserAgent(CHROME_VERSION);
+const IS_MAC = process.platform === 'darwin';
+const IS_WINDOWS = process.platform === 'win32';
+const IS_WINDOWS_X86 = IS_WINDOWS && process.arch === 'ia32';
+const DESKTOP = getDesktopCapabilities(process.platform, process.env, app.commandLine.getSwitchValue('ozone-platform'));
+const NATIVE_TITLE_BAR = IS_MAC ? { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 18, y: 16 } } : {
+  autoHideMenuBar: true,
+};
 const GAME_URL = DEFAULT_URL;
 const ZOOM_STEP = 0.1;
 const ZOOM_MIN = 0.7;
 const ZOOM_MAX = 2.5;
-const APP_DISPLAY_VERSION = '1.6.0';
+const APP_DISPLAY_VERSION = '1.7.0';
 const AUTHOR_NAME = 'No.zomu (KaguraMatsuri)';
 const CONTACT_EMAIL = 'SeaRoach@proton.me';
 const QQ_GROUP = '1283962190';
 const GITHUB_REPO = 'https://github.com/KaguraMatsuri/MT-Aigis';
-const GITHUB_RELEASE_API_URL = 'https://api.github.com/repos/KaguraMatsuri/MT-Aigis/releases/latest';
-const UPDATE_MANIFEST_URL = `${GITHUB_REPO}/releases/latest/download/latest-mac.yml`;
+const GITHUB_RELEASES_API_URL = 'https://api.github.com/repos/KaguraMatsuri/MT-Aigis/releases';
+const GITHUB_RELEASE_API_URL = `${GITHUB_RELEASES_API_URL}/latest`;
+const UPDATE_TARGET = desktopUpdateTarget(process.platform, process.arch, process.platform === 'linux' ? readLinuxDistribution() : '');
 const GAME_NEWS_CACHE_MS = 30 * 60 * 1000;
 const GAME_NEWS_LIMIT = 3;
 const TELEMETRY_ENDPOINT = process.env.MT_AIGIS_TELEMETRY_ENDPOINT ||
@@ -137,7 +154,7 @@ const APP_TEXT = {
     aboutMenu: '关于 MT-Aigis',
     quitMenu: '退出 MT-Aigis',
     aboutTitle: '关于 MT-Aigis',
-    subtitle: '千年战争Aigis macOS Client',
+    subtitle: '千年战争 Aigis',
     contact: '联系方式',
     qq: 'QQ',
     copyright: `作者 ${AUTHOR_NAME}`,
@@ -162,6 +179,9 @@ const APP_TEXT = {
     updateDeferred: '已暂缓本次更新',
     updateOpening: '正在打开安装器',
     updateOpened: '安装器已打开',
+    updatePackageReady: '下载已验证。请用系统软件包管理器安装 {file}。',
+    updateUnsupported: '当前系统没有可用的应用内更新通道。',
+    updateLegacyArchived: 'Windows 32 位版已归档，应用内更新已停止。',
     updateFailed: '更新失败',
     updatePromptKicker: '下个版本',
     updatePromptDownload: '下载更新',
@@ -174,7 +194,7 @@ const APP_TEXT = {
     aboutMenu: '關於 MT-Aigis',
     quitMenu: '結束 MT-Aigis',
     aboutTitle: '關於 MT-Aigis',
-    subtitle: '千年戰爭Aigis macOS Client',
+    subtitle: '千年戰爭 Aigis',
     contact: '聯絡方式',
     qq: 'QQ',
     copyright: `作者 ${AUTHOR_NAME}`,
@@ -199,6 +219,9 @@ const APP_TEXT = {
     updateDeferred: '已暫緩本次更新',
     updateOpening: '正在開啟安裝程式',
     updateOpened: '安裝程式已開啟',
+    updatePackageReady: '下載已驗證。請使用系統套件管理員安裝 {file}。',
+    updateUnsupported: '目前系統沒有可用的應用程式內更新管道。',
+    updateLegacyArchived: 'Windows 32 位元版已封存，應用程式內更新已停止。',
     updateFailed: '更新失敗',
     updatePromptKicker: '下個版本',
     updatePromptDownload: '下載更新',
@@ -211,7 +234,7 @@ const APP_TEXT = {
     aboutMenu: 'About MT-Aigis',
     quitMenu: 'Quit MT-Aigis',
     aboutTitle: 'About MT-Aigis',
-    subtitle: '千年戦争アイギス macOS Client',
+    subtitle: 'Millennium War Aigis',
     contact: 'Contact',
     qq: 'QQ',
     copyright: `Author ${AUTHOR_NAME}`,
@@ -236,6 +259,9 @@ const APP_TEXT = {
     updateDeferred: 'Update postponed for this launch',
     updateOpening: 'Opening installer',
     updateOpened: 'Installer opened',
+    updatePackageReady: 'Download verified. Install {file} with your system package manager.',
+    updateUnsupported: 'In-app updates are unavailable for this system.',
+    updateLegacyArchived: 'The 32-bit Windows build is archived and in-app updates have ended.',
     updateFailed: 'Update failed',
     updatePromptKicker: 'Next Version',
     updatePromptDownload: 'Download Update',
@@ -248,7 +274,7 @@ const APP_TEXT = {
     aboutMenu: 'MT-Aigis について',
     quitMenu: 'MT-Aigis を終了',
     aboutTitle: 'MT-Aigis について',
-    subtitle: '千年戦争アイギス macOS Client',
+    subtitle: '千年戦争アイギス',
     contact: '連絡先',
     qq: 'QQ',
     copyright: `作者 ${AUTHOR_NAME}`,
@@ -273,6 +299,9 @@ const APP_TEXT = {
     updateDeferred: '今回の更新を延期しました',
     updateOpening: 'インストーラを開いています',
     updateOpened: 'インストーラを開きました',
+    updatePackageReady: 'ダウンロードを確認しました。システムのパッケージマネージャーで {file} をインストールしてください。',
+    updateUnsupported: 'このシステムではアプリ内アップデートを利用できません。',
+    updateLegacyArchived: 'Windows 32 ビット版はアーカイブされ、アプリ内アップデートを終了しました。',
     updateFailed: '更新に失敗しました',
     updatePromptKicker: '次のバージョン',
     updatePromptDownload: 'アップデートをダウンロード',
@@ -302,21 +331,23 @@ app.commandLine.appendSwitch('disable-blink-features', 'AutomationControlled');
 app.commandLine.appendSwitch('disk-cache-size', String(1024 * 1024 * 1024));
 app.commandLine.appendSwitch('media-cache-size', String(256 * 1024 * 1024));
 
-app.setName('MT-Aigis');
-app.name = 'MT-Aigis';
+const PRODUCT_NAME = IS_WINDOWS_X86 ? 'MT-Aigis 32-bit' : 'MT-Aigis';
+app.setName(PRODUCT_NAME);
+if (IS_WINDOWS) app.setAppUserModelId(IS_WINDOWS_X86 ? 'com.matsuri.mt-aigis.x86' : 'com.matsuri.mt-aigis');
 const LEGACY_USER_DATA = path.join(__dirname, '.user-data');
-const SYS_USER_DATA = path.join(app.getPath('appData'), 'MT-Aigis');
-const USER_DATA = SYS_USER_DATA;
+const USER_DATA = path.join(app.getPath('appData'), PRODUCT_NAME);
 app.setPath('userData', USER_DATA);
 app.setPath('sessionData', USER_DATA);
+if (!app.requestSingleInstanceLock()) app.exit(0);
 const LOG_DIR = path.join(USER_DATA, 'logs');
 fs.mkdirSync(LOG_DIR, { recursive: true });
 const DEBUG_LOG = path.join(LOG_DIR, 'debug.log');
 const GAME_NEWS_CACHE_FILE = path.join(USER_DATA, 'cache', 'game-news.json');
 
-const store = new SecureConfigStore(path.join(USER_DATA, 'secure'));
-const vault = new PlainVault(path.join(USER_DATA, 'secure', 'vault.json'));
-let currentConfig = normalizeConfig(store.load());
+let store;
+let vault;
+let temporaryProfile = false;
+let currentConfig = normalizeConfig(defaultConfig());
 let mainWindow = null;
 let miniWindowMode = null;
 let miniWindowTask = null;
@@ -346,13 +377,16 @@ let clickerWarningAbort = null;
 let clickerWarningRespond = null;
 let navigationMode = 'boot';
 let sessionFlushTimer = null;
+let sessionFlushTask = null;
 let clipboardClearTimer = null;
+let clipboardTask = Promise.resolve();
 let gameContentReady = false;
 let gameContentSize = null;
 let gameContentEpoch = 0;
 let gameViewLoadingMasked = true;
 let gameViewFallbackHidden = normalizeTelemetryConsent(currentConfig.telemetry.consent) === null;
 let quitAfterFlush = false;
+let quitFlushComplete = false;
 let sidebarCollapsed = !!currentConfig.view.sidebarCollapsed;
 let gameAudioVolume = normalizeAudioVolume(currentConfig.view.audioVolume);
 let gameAudioRevision = 0;
@@ -503,6 +537,25 @@ function loadResource(name) {
   }
 }
 
+function initializeProfile() {
+  const directory = path.join(USER_DATA, 'secure');
+  const vaultPath = path.join(directory, 'vault.json');
+  const keyProvider = IS_MAC ? null : createDesktopKeyProvider(directory, safeStorage);
+  const hasProtectedVault = () => [vaultPath, ...existingLegacyCredentialFiles()].some(PlainVault.usesUserKey);
+  store = new SecureConfigStore(directory, { keyProvider, hasProtectedVault });
+  currentConfig = normalizeConfig(store.load());
+  const existingProfile = fs.existsSync(store.filePath) || fs.existsSync(vaultPath) || keyProvider?.hasKey();
+  if (process.platform === 'linux' && !store.getStatus().healthy && !existingProfile) {
+    temporaryProfile = true;
+    store = new SecureConfigStore(directory, { temporary: true });
+  }
+  if (temporaryProfile || !store.getStatus().healthy) currentConfig.telemetry.consent = false;
+  else vault = openProfileVault(vaultPath);
+  gameViewFallbackHidden = normalizeTelemetryConsent(currentConfig.telemetry.consent) === null;
+  sidebarCollapsed = !!currentConfig.view.sidebarCollapsed;
+  gameAudioVolume = normalizeAudioVolume(currentConfig.view.audioVolume);
+}
+
 function currentScheme() {
   return nativeTheme.shouldUseDarkColors ? 'dark' : 'light';
 }
@@ -515,9 +568,19 @@ function gameRingColor() {
   return currentScheme() === 'dark' ? THEME_COLORS.ringDark : THEME_COLORS.ringLight;
 }
 
+function desktopTitleBarOverlay() {
+  const dark = nativeTheme.shouldUseDarkColors;
+  return {
+    color: dark ? '#1c1c1e' : '#f2f2f7',
+    symbolColor: dark ? '#f5f5f7' : '#1c1c1e',
+    height: TOP_BAR_H,
+  };
+}
+
 function updateNativeAppearance() {
   if (mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.setBackgroundColor(gameFillColor());
+    if (!IS_MAC) mainWindow.setTitleBarOverlay(desktopTitleBarOverlay());
   }
   if (gameView && !gameView.webContents.isDestroyed()) {
     gameView.setBackgroundColor(gameFillColor());
@@ -527,8 +590,9 @@ function updateNativeAppearance() {
 
 function applyPreferredAppearance() {
   const view = currentConfig.view;
-  const fullscreen = mainWindow && !mainWindow.isDestroyed() && mainWindow.isFullScreen();
-  const source = view.darkFullscreen && fullscreen ? 'dark' : view.themeSource;
+  const expanded = mainWindow && !mainWindow.isDestroyed() &&
+    (mainWindow.isFullScreen() || (!IS_MAC && mainWindow.isMaximized()));
+  const source = view.darkFullscreen && expanded ? 'dark' : view.themeSource;
   if (nativeTheme.themeSource !== source) nativeTheme.themeSource = source;
 }
 
@@ -568,8 +632,7 @@ function showAboutDialog() {
     minimizable: false,
     fullscreenable: false,
     title: appText('aboutTitle'),
-    titleBarStyle: 'hiddenInset',
-    trafficLightPosition: { x: 18, y: 14 },
+    ...NATIVE_TITLE_BAR,
     backgroundColor: gameFillColor(),
     parent: mainWindow || undefined,
     modal: false,
@@ -646,7 +709,7 @@ function setUpdateState(status, messageKey, extra = {}, values = {}) {
 
 function updateProgressOverlayState() {
   const { status, message, version, percent, preview } = updateState;
-  const finished = status === 'opened' || status === 'preview-complete';
+  const finished = ['opened', 'package-ready', 'preview-complete'].includes(status);
   const ending = status === 'opening' || finished;
   const failed = status === 'error';
   if (!ending && !failed && !['preparing', 'downloading', 'verifying'].includes(status)) return null;
@@ -811,7 +874,8 @@ function pickDmgAsset(manifest) {
   return manifest.files.find((item) => /\.dmg$/i.test(item.url || '')) || null;
 }
 
-function validateUpdateManifest(manifest) {
+function validateUpdateManifest(manifest, target = UPDATE_TARGET) {
+  if (target !== 'mac-arm64') return validateDesktopManifest(manifest, target);
   if (!manifest || !isValidUpdateVersion(manifest.version)) throw new Error('invalid manifest version');
   const dmg = manifest.dmg || pickDmgAsset(manifest);
   if (!dmg) throw new Error('missing dmg');
@@ -822,20 +886,23 @@ function validateUpdateManifest(manifest) {
   if (!downloadUrl || !/\.dmg$/i.test(downloadUrl)) throw new Error('invalid dmg URL');
   return {
     ...manifest,
-    dmg: {
+    asset: {
       ...dmg,
       downloadUrl,
+      packageType: 'dmg',
+      name: `MT-Aigis-${manifest.version}.dmg`,
     },
   };
 }
 
 async function readLatestManifest() {
-  const result = await fetchTextWithMeta(UPDATE_MANIFEST_URL);
-  return validateUpdateManifest({ ...parseLatestManifest(result.text), manifestUrl: result.url });
+  const result = await fetchTextWithMeta(updateManifestUrl(UPDATE_TARGET));
+  const manifest = UPDATE_TARGET === 'mac-arm64' ? parseLatestManifest(result.text) : JSON.parse(result.text);
+  return validateUpdateManifest(manifest);
 }
 
-async function readLatestGithubRelease(manifestVersion = '') {
-  const response = await fetch(GITHUB_RELEASE_API_URL, {
+async function fetchGithubReleaseData(url) {
+  const response = await fetch(url, {
     redirect: 'follow',
     signal: AbortSignal.timeout(8000),
     headers: {
@@ -847,7 +914,35 @@ async function readLatestGithubRelease(manifestVersion = '') {
   if (!response.ok) {
     throw new Error(`GitHub release HTTP ${response.status}`);
   }
-  return normalizeGithubRelease(await response.json(), manifestVersion, effectiveLanguage());
+  return response.json();
+}
+
+async function readLatestGithubRelease(manifestVersion = '') {
+  const release = await fetchGithubReleaseData(GITHUB_RELEASE_API_URL);
+  return normalizeGithubRelease(release, manifestVersion, effectiveLanguage());
+}
+
+async function readLegacyUpdate() {
+  const releases = await fetchGithubReleaseData(`${GITHUB_RELEASES_API_URL}?per_page=100`);
+  if (!Array.isArray(releases)) throw new Error('Invalid GitHub releases list.');
+  let candidate = null;
+  let version = '';
+  for (const release of releases) {
+    if (release?.draft !== false || release.prerelease !== true || typeof release.tag_name !== 'string' ||
+      !release.tag_name.startsWith('v') || !release.tag_name.endsWith(LEGACY_TAG_SUFFIX)) continue;
+    const next = release.tag_name.slice(1, -LEGACY_TAG_SUFFIX.length);
+    if (!isValidUpdateVersion(next) || (version && compareVersions(next, version) <= 0) ||
+      !release.assets?.some?.(asset => asset.name === manifestName(UPDATE_TARGET) && asset.state === 'uploaded')) continue;
+    candidate = release;
+    version = next;
+  }
+  if (!candidate || compareVersions(version, appVersionValue()) <= 0) {
+    throw Object.assign(new Error('No newer Windows x86 release.'), { code: 'UPDATE_MANIFEST_NOT_FOUND' });
+  }
+  const result = await fetchTextWithMeta(updateManifestUrl(UPDATE_TARGET, version));
+  const manifest = validateUpdateManifest(JSON.parse(result.text));
+  if (manifest.version !== version) throw new Error('Legacy release version does not match the manifest.');
+  return [manifest, normalizeGithubRelease({ ...candidate, tag_name: `v${version}` }, version, effectiveLanguage())];
 }
 
 async function showUpdateNotification(release) {
@@ -935,8 +1030,7 @@ async function showUpdateProgressPreview() {
   return updateState;
 }
 
-async function downloadUpdateDmg(manifest) {
-  const { version, dmg } = validateUpdateManifest(manifest);
+async function downloadUpdatePackage({ version, asset }) {
   const updateDir = path.join(app.getPath('downloads') || path.join(os.homedir(), 'Downloads'), 'MT-Aigis Updates');
   const controller = new AbortController();
   let timeout = null;
@@ -946,12 +1040,13 @@ async function downloadUpdateDmg(manifest) {
   try {
     fs.mkdirSync(updateDir, { recursive: true });
     downloadDir = fs.mkdtempSync(path.join(updateDir, `MT-Aigis-${version}-`));
-    const finalPath = path.join(downloadDir, `MT-Aigis-${version}.dmg`);
+    const finalPath = path.join(downloadDir, asset.name);
     const tempPath = `${finalPath}.download`;
     const relativePath = path.relative(updateDir, finalPath);
-    if (path.isAbsolute(relativePath) || relativePath.startsWith(`..${path.sep}`)) throw new Error('invalid update path');
+    if (path.basename(asset.name) !== asset.name || path.isAbsolute(relativePath) ||
+      relativePath.startsWith(`..${path.sep}`)) throw new Error('invalid update path');
     timeout = setTimeout(() => controller.abort(), 8000);
-    const response = await fetchBinary(dmg.downloadUrl, controller.signal);
+    const response = await fetchBinary(asset.downloadUrl, controller.signal);
     clearTimeout(timeout);
     timeout = setTimeout(() => controller.abort(), 30000);
     let received = 0;
@@ -965,8 +1060,8 @@ async function downloadUpdateDmg(manifest) {
           clearTimeout(timeout);
           timeout = setTimeout(() => controller.abort(), 30000);
           received += chunk.length;
-          if (received > dmg.size) throw new Error('update size mismatch');
-          const percent = Math.min(99, Math.floor((received / dmg.size) * 100));
+          if (received > asset.size) throw new Error('update size mismatch');
+          const percent = Math.min(99, Math.floor((received / asset.size) * 100));
           const now = Date.now();
           if (percent !== lastPercent && (lastPercent < 0 || now - lastProgressAt >= 100)) {
             setUpdateState('downloading', 'updateDownloadingPercent', { version }, { percent });
@@ -982,15 +1077,16 @@ async function downloadUpdateDmg(manifest) {
     clearTimeout(timeout);
     timeout = null;
     const stat = fs.lstatSync(tempPath);
-    if (!stat.isFile() || stat.size !== dmg.size || received !== dmg.size) throw new Error('update size mismatch');
+    if (!stat.isFile() || stat.size !== asset.size || received !== asset.size) throw new Error('update size mismatch');
     setUpdateState('verifying', 'updateVerifying');
     const digest = crypto.createHash('sha512');
     verificationStream = fs.createReadStream(tempPath);
     for await (const chunk of verificationStream) digest.update(chunk);
-    if (!matchesSha512(digest.digest('base64'), dmg.sha512)) {
+    if (!matchesSha512(digest.digest('base64'), asset.sha512)) {
       throw new Error('update checksum mismatch');
     }
     fs.renameSync(tempPath, finalPath);
+    if (asset.packageType === 'exe') await verifyWindowsInstaller(finalPath);
     return finalPath;
   } catch (error) {
     controller.abort();
@@ -1005,14 +1101,19 @@ async function downloadUpdateDmg(manifest) {
   }
 }
 
-function openInstallerAndQuit(installerPath) {
-  setUpdateState('opening', 'updateOpening');
-  return shell.openPath(installerPath).then((result) => {
-    if (result) throw new Error(result);
-    setUpdateState('opened', 'updateOpened');
-    setTimeout(() => app.quit(), 600);
+async function finishUpdateDownload(installerPath, packageType) {
+  if (packageType === 'deb' || packageType === 'pacman') {
+    shell.showItemInFolder(installerPath);
+    setUpdateState('package-ready', 'updatePackageReady', {}, { file: path.basename(installerPath) });
     return updateState;
-  });
+  }
+  setUpdateState('opening', 'updateOpening');
+  await flushSessionData('update-install');
+  const result = await shell.openPath(installerPath);
+  if (result) throw new Error(result);
+  setUpdateState('opened', 'updateOpened');
+  setTimeout(() => app.quit(), 600);
+  return updateState;
 }
 
 function setupAutoUpdater() {
@@ -1021,6 +1122,10 @@ function setupAutoUpdater() {
 
 function checkForUpdates() {
   if (updateDownloadTask) return updateDownloadTask;
+  if (app.isPackaged && (!UPDATE_TARGET || (UPDATE_TARGET === 'win-ia32' && !legacyUpdatesAvailable()))) {
+    setUpdateState('unavailable', UPDATE_TARGET ? 'updateLegacyArchived' : 'updateUnsupported');
+    return Promise.resolve(updateState);
+  }
   setUpdateState('checking', 'updateChecking', { version: '', release: null, preview: false });
   if (!app.isPackaged) {
     updateDownloadTask = showSeedUpdateNotification()
@@ -1030,14 +1135,14 @@ function checkForUpdates() {
     return updateDownloadTask;
   }
 
-  updateDownloadTask = Promise.all([
+  const check = UPDATE_TARGET === 'win-ia32' ? readLegacyUpdate() : Promise.all([
     readLatestManifest(),
     readLatestGithubRelease().catch((error) => {
       debugLog('github-release-check-error', error && error.message ? error.message : String(error));
       return null;
     }),
-  ])
-    .then(async ([manifest, githubRelease]) => {
+  ]);
+  updateDownloadTask = check.then(async ([manifest, githubRelease]) => {
       if (compareVersions(manifest.version, appVersionValue()) <= 0) {
         setUpdateState('current', 'updateCurrent', { version: '', release: null });
         return updateState;
@@ -1053,7 +1158,8 @@ function checkForUpdates() {
       if (action === 'install') {
         setUpdateState('preparing', 'updatePreparing');
         showUpdateProgress();
-        return downloadUpdateDmg(manifest).then(openInstallerAndQuit);
+        const downloaded = await downloadUpdatePackage(manifest);
+        return finishUpdateDownload(downloaded, manifest.asset.packageType);
       }
       setUpdateState('deferred', 'updateDeferred', {
         version: manifest.version,
@@ -1062,6 +1168,7 @@ function checkForUpdates() {
       return updateState;
     })
     .catch((error) => {
+      debugLog('update-error', error.code || error.name);
       const messageKey = updateErrorMessageKey(error, updateState.status);
       const status = messageKey === 'updateCurrent' ? 'current' : 'error';
       setUpdateState(status, messageKey, {
@@ -1109,6 +1216,23 @@ function isPlayableGameFrame(rawUrl) {
   }
 }
 
+function windowSizeForDisplay({ width, height }) {
+  return {
+    width: Math.min(WINDOW_W, width),
+    height: Math.min(WINDOW_H, height),
+    minWidth: Math.min(MIN_WINDOW_W, width),
+    minHeight: Math.min(MIN_WINDOW_H, height),
+  };
+}
+
+function updateDesktopWindowMinimum() {
+  if (!mainWindow || mainWindow.isDestroyed() || miniWindowMode || miniWindowTask) return;
+  const { workAreaSize } = screen.getDisplayMatching(mainWindow.getBounds());
+  const { minWidth, minHeight } = windowSizeForDisplay(workAreaSize);
+  const [width, height] = mainWindow.getMinimumSize();
+  if (width !== minWidth || height !== minHeight) mainWindow.setMinimumSize(minWidth, minHeight);
+}
+
 function createWindow() {
   if (mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.show();
@@ -1125,17 +1249,14 @@ function createWindow() {
     arch: process.arch,
   });
   mainWindow = new BrowserWindow({
-    width: WINDOW_W,
-    height: WINDOW_H,
-    minWidth: MIN_WINDOW_W,
-    minHeight: MIN_WINDOW_H,
-    title: 'MT-Aigis',
+    ...windowSizeForDisplay(screen.getPrimaryDisplay().workAreaSize),
+    title: PRODUCT_NAME,
     icon: path.join(__dirname, 'resources', 'icon.png'),
     backgroundColor: gameFillColor(),
-    acceptFirstMouse: process.platform === 'darwin',
+    acceptFirstMouse: IS_MAC,
     show: false,
-    titleBarStyle: 'hiddenInset',
-    trafficLightPosition: { x: 18, y: 16 },
+    ...NATIVE_TITLE_BAR,
+    ...(!IS_MAC && { titleBarStyle: 'hidden', titleBarOverlay: desktopTitleBarOverlay() }),
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
@@ -1143,7 +1264,7 @@ function createWindow() {
       nodeIntegration: false,
     },
   });
-  mainWindow.setAlwaysOnTop(!!currentConfig.view.alwaysOnTop);
+  if (DESKTOP.alwaysOnTop) mainWindow.setAlwaysOnTop(!!currentConfig.view.alwaysOnTop);
 
   mainWindow.loadFile(path.join(__dirname, 'ui', 'index.html'));
   mainWindow.once('ready-to-show', () => {
@@ -1153,8 +1274,10 @@ function createWindow() {
   });
   mainWindow.on('resize', applyPreferredAppearance);
   mainWindow.on('resize', updateLayout);
-  mainWindow.on('enter-full-screen', applyPreferredAppearance);
-  mainWindow.on('leave-full-screen', applyPreferredAppearance);
+  mainWindow.on('move', updateDesktopWindowMinimum);
+  for (const event of ['enter-full-screen', 'leave-full-screen', 'maximize', 'unmaximize', 'restore', 'show']) {
+    mainWindow.on(event, applyPreferredAppearance);
+  }
   mainWindow.on('blur', () => stopGameClicker(true));
   mainWindow.on('focus', () => {
     if (miniWindowMode && overlayState) overlayView?.webContents.focus();
@@ -1177,13 +1300,25 @@ function createWindow() {
   ]) {
     mainWindow.on(eventName, () => updateLayout(false));
   }
-  mainWindow.webContents.on('before-input-event', (event, input) => {
-    forwardNativeEditShortcut(mainWindow.webContents, input);
+  if (IS_MAC) mainWindow.webContents.on('before-input-event', (event, input) => {
+    forwardNativeEditShortcut(mainWindow.webContents, event, input);
   });
+  const window = mainWindow;
+  let closeFlushed = false;
+  let closing = false;
   mainWindow.on('close', (event) => {
-    if (!miniWindowMode || quitAfterFlush) return;
+    if (quitFlushComplete || closeFlushed) return;
     event.preventDefault();
-    closeMiniWindow();
+    if (quitAfterFlush || closing) return;
+    if (miniWindowMode) {
+      closeMiniWindow();
+      return;
+    }
+    closing = true;
+    flushSessionData('window-close').finally(() => {
+      closeFlushed = true;
+      if (!quitAfterFlush && !window.isDestroyed()) window.close();
+    });
   });
   mainWindow.on('closed', () => {
     miniWindowMode?.controls.dispose();
@@ -1225,11 +1360,13 @@ function createWindow() {
 }
 
 function canOpenMiniWindow() {
-  return process.platform === 'darwin' && !!mainWindow && !mainWindow.isDestroyed() &&
-    !!gameView && !gameView.webContents.isDestroyed() && !gameViewFallbackHidden &&
-    !overlayState && !updatePrompt &&
-    !clickerWarningTask && !sidebarTransitionActive && !quitAfterFlush &&
-    (gameViewLoadingMasked || (gameContentReady && isGameUrl(gameView.webContents.getURL())));
+  if (!DESKTOP.miniWindow || !mainWindow || mainWindow.isDestroyed() ||
+    !gameView || gameView.webContents.isDestroyed() || gameViewFallbackHidden ||
+    overlayState || updatePrompt || clickerWarningTask || sidebarTransitionActive || quitAfterFlush) return false;
+  if (gameViewLoadingMasked) return store.getStatus().healthy;
+  const url = gameView.webContents.getURL();
+  // Windows and X11 reuse the same web view even on login and custom pages.
+  return DESKTOP.platform === 'darwin' ? gameContentReady && isGameUrl(url) : isWebUrl(url);
 }
 
 function setMiniWindowFullScreen(window, enabled) {
@@ -1269,7 +1406,7 @@ function runMiniWindowTask(action) {
 
 function restoreMiniWindowBounds(window, mode) {
   if (window.isMaximized()) window.unmaximize();
-  window.setOpacity(mode.opacity);
+  if (DESKTOP.miniOpacity) window.setOpacity(mode.opacity);
   window.setMinimumSize(...mode.minimumSize);
   window.setBounds(mode.bounds);
   if (mode.maximized && !mode.fullScreen) window.maximize();
@@ -1311,14 +1448,11 @@ async function enterMiniWindow(window, view) {
   const mode = {
     bounds: window.getNormalBounds(),
     minimumSize: window.getMinimumSize(),
-    opacity: window.getOpacity(),
+    opacity: DESKTOP.miniOpacity ? window.getOpacity() : 1,
     fullScreen: window.isFullScreen(),
     maximized: window.isMaximized(),
   };
   const { workArea } = screen.getDisplayMatching(window.getBounds());
-  const width = Math.min(480, workArea.width);
-  const size = gameContentSize || { width: 960, height: 640 };
-  const height = Math.min(TOP_BAR_H + Math.round(width * size.height / size.width), workArea.height);
   if (mode.fullScreen) {
     const leftFullScreen = await setMiniWindowFullScreen(window, false);
     if (window !== mainWindow || window.isDestroyed() || quitAfterFlush) return false;
@@ -1330,16 +1464,23 @@ async function enterMiniWindow(window, view) {
   try {
     stopGameClicker(true);
     mode.controls = createMiniWindowControls(
-      window, screen, currentConfig.view.miniWindowRevealOnHover, view.webContents, miniWindowOpacity
+      window, screen, currentConfig.view.miniWindowRevealOnHover, view.webContents, miniWindowOpacity, DESKTOP
     );
     miniWindowMode = mode;
-    window.setOpacity(miniWindowOpacity / 100);
-    sendToRenderer('window:mini:state', mode.controls.update());
+    if (DESKTOP.miniOpacity) window.setOpacity(miniWindowOpacity / 100);
+    sendToRenderer('window:mini:state', { ...mode.controls.update(), desktop: DESKTOP });
     if (window.isMaximized()) window.unmaximize();
+    const outer = window.getBounds();
+    const content = window.getContentBounds();
+    const frameWidth = Math.max(0, outer.width - content.width);
+    const frameHeight = Math.max(0, outer.height - content.height);
+    const size = gameContentSize || { width: 960, height: 640 };
+    const width = Math.max(1, Math.min(480, workArea.width - frameWidth));
+    const height = Math.max(1, Math.min(TOP_BAR_H + Math.round(width * size.height / size.width), workArea.height - frameHeight));
     window.setMinimumSize(Math.min(width, 320), Math.min(height, TOP_BAR_H + 180));
     window.setContentBounds({
-      x: workArea.x + Math.floor((workArea.width - width) / 2),
-      y: workArea.y + Math.floor((workArea.height - height) / 2),
+      x: workArea.x + Math.floor((workArea.width - width - frameWidth) / 2) + content.x - outer.x,
+      y: workArea.y + Math.floor((workArea.height - height - frameHeight) / 2) + content.y - outer.y,
       width,
       height,
     });
@@ -1361,7 +1502,7 @@ async function enterMiniWindow(window, view) {
 function createGameView() {
   gameView = new WebContentsView({
     webPreferences: {
-      partition: VIEW_PARTITION,
+      partition: temporaryProfile || !store.getStatus().healthy ? TEMPORARY_VIEW_PARTITION : VIEW_PARTITION,
       preload: path.join(__dirname, 'resources', 'dmm-autofill-preload.js'),
       contextIsolation: true,
       sandbox: true,
@@ -1387,21 +1528,24 @@ function createGameView() {
     onError: error => debugLog('game-background-error', error.message),
   });
   gameView.setBackgroundColor(gameFillColor());
-  gameView.webContents.insertCSS(`
-    :not(input):not(textarea):not([contenteditable="true"]) {
-      user-select: none !important;
-      -webkit-user-select: none !important;
-      -webkit-touch-callout: none !important;
-    }
-    input,
-    textarea,
-    [contenteditable="true"] {
-      user-select: text !important;
-      -webkit-user-select: text !important;
-      -webkit-touch-callout: default !important;
-    }
-    ::selection { background: Highlight !important; color: HighlightText !important; }
-  `);
+  const contents = gameView.webContents;
+  contents.on('dom-ready', () => {
+    contents.insertCSS(`
+      :not(input):not(textarea):not([contenteditable="true"]) {
+        user-select: none !important;
+        -webkit-user-select: none !important;
+        -webkit-touch-callout: none !important;
+      }
+      input,
+      textarea,
+      [contenteditable="true"] {
+        user-select: text !important;
+        -webkit-user-select: text !important;
+        -webkit-touch-callout: default !important;
+      }
+      ::selection { background: Highlight !important; color: HighlightText !important; }
+    `).catch(error => debugLog('game-selection-style-error', error.message));
+  });
 
   gameView.webContents.on('did-frame-finish-load', (event, isMainFrame, frameProcessId, frameRoutingId) => {
     try {
@@ -1496,7 +1640,7 @@ function createGameView() {
   gameView.webContents.on('blur', () => releaseGameClickerKey());
   gameView.webContents.on('before-input-event', (event, input) => {
     handleGameClickerKey(input);
-    forwardNativeEditShortcut(gameView.webContents, input);
+    if (IS_MAC) forwardNativeEditShortcut(gameView.webContents, event, input);
     handleBeforeInputEvent(event, input);
   });
   updateLayout(false);
@@ -1673,6 +1817,7 @@ function normalizeConfig(rawConfig) {
       ...(source.view || {}),
       zoomFactor: normalizeZoomFactor(source.view && source.view.zoomFactor),
       scrollLevel: normalizeScrollLevel(source.view && source.view.scrollLevel),
+      scrollMode: normalizeScrollMode(source.view?.scrollMode),
       language: normalizeLanguage(source.view && source.view.language),
       themeSource: normalizeThemeSource(source.view?.themeSource),
       darkFullscreen: source.view?.darkFullscreen !== false,
@@ -2100,7 +2245,7 @@ function scheduleSessionFlush(reason) {
 }
 
 function handleBeforeInputEvent(event, input) {
-  if (!input || input.type !== 'keyDown' || (!input.control && !input.meta)) return;
+  if (!input || input.type !== 'keyDown' || input.alt || !(IS_MAC ? input.meta : input.control)) return;
   const key = (input.key || '').toLowerCase();
   if (key === '+' || key === '=' || key === 'add') {
     event.preventDefault();
@@ -2114,9 +2259,9 @@ function handleBeforeInputEvent(event, input) {
   }
 }
 
-function forwardNativeEditShortcut(targetWebContents, input) {
+function forwardNativeEditShortcut(targetWebContents, event, input) {
   if (!targetWebContents || targetWebContents.isDestroyed()) return;
-  if (!input || input.type !== 'keyDown' || (!input.control && !input.meta)) return;
+  if (!input || input.type !== 'keyDown' || !input.meta || input.alt) return;
   const key = (input.key || '').toLowerCase();
   if (key === 'v') {
     targetWebContents.paste();
@@ -2129,20 +2274,28 @@ function forwardNativeEditShortcut(targetWebContents, input) {
   } else if (key === 'z') {
     if (input.shift) targetWebContents.redo();
     else targetWebContents.undo();
-  }
+  } else return;
+  event.preventDefault();
 }
 
-async function flushSessionData(reason) {
-  if (!gameView || gameView.webContents.isDestroyed()) return;
+function flushSessionData(reason) {
+  if (sessionFlushTimer) clearTimeout(sessionFlushTimer);
+  sessionFlushTimer = null;
+  if (!gameView || gameView.webContents.isDestroyed() || temporaryProfile || !store.getStatus().healthy) return Promise.resolve();
   const gameSession = gameView.webContents.session;
-  try {
-    await persistAuthCookies();
-    gameSession.flushStorageData();
-    await gameSession.cookies.flushStore();
+  const task = (sessionFlushTask || Promise.resolve()).then(async () => {
+    try {
+      await persistAuthCookies();
+    } finally {
+      gameSession.flushStorageData();
+      await gameSession.cookies.flushStore();
+    }
     debugLog('session-flushed', reason || '');
-  } catch (error) {
+  }).catch((error) => {
     debugLog('session-flush-error', error && error.message ? error.message : String(error));
-  }
+  }).finally(() => { if (sessionFlushTask === task) sessionFlushTask = null; });
+  sessionFlushTask = task;
+  return task;
 }
 
 function isDmmCookie(cookie) {
@@ -2263,6 +2416,7 @@ function getPublicConfig() {
       effectiveLanguage: effectiveLanguage(),
     },
     storage: store.getStatus(),
+    desktop: DESKTOP,
     clicker: getPublicClickerState(),
     telemetry: getPublicTelemetryState(),
     app: {
@@ -2277,8 +2431,9 @@ function getPublicConfig() {
 
 function setScrollLevel(value) {
   const level = normalizeScrollLevel(value);
-  currentConfig.view.scrollLevel = level;
-  store.save(currentConfig);
+  const updated = { ...currentConfig, view: { ...currentConfig.view, scrollLevel: level } };
+  store.save(updated);
+  currentConfig = updated;
   installAllGameFrameAdapters();
   return level;
 }
@@ -2774,6 +2929,7 @@ function syncGameViewVisibility() {
   if (!gameView || gameView.webContents.isDestroyed()) return false;
   if (gameViewLoadingMasked || gameViewFallbackHidden) stopGameClicker();
   gameView.setVisible(!gameViewLoadingMasked && !gameViewFallbackHidden);
+  sendToRenderer('browser:loading-surface', gameViewLoadingMasked && !gameViewFallbackHidden);
   return true;
 }
 
@@ -2834,20 +2990,18 @@ function installGameFrameAdapter(frame) {
   const frameUrl = frame.url;
   return Promise.all([
     containerTask,
-    frame.executeJavaScript(scrollSource)
-    .then((installResult) => {
-      return frame.executeJavaScript(
-        `(async () => {
-          const adapter = window.__MT_AIGIS_SCROLL__;
-          if (!adapter) return null;
-          const ready = await adapter.whenReady();
-          const result = adapter.setLevel(${getScrollLevel()});
-          return ready ? result : { ...result, gameSize: null };
-        })()`
-      ).then((result) => {
-        if (installResult && installResult.fresh) debugLog('game-frame-adapter', result);
-        return result;
-      });
+    frame.executeJavaScript(`(async () => {
+      const installed = ${scrollSource}
+      const adapter = window.__MT_AIGIS_SCROLL__;
+      if (!adapter) return null;
+      adapter.setMode(${JSON.stringify(currentConfig.view.scrollMode)});
+      adapter.setLevel(${getScrollLevel()});
+      const ready = await adapter.whenReady();
+      const result = { ...adapter.status(), fresh: installed?.fresh };
+      return ready ? result : { ...result, gameSize: null };
+    })()`).then((result) => {
+      if (result?.fresh) debugLog('game-frame-adapter', result);
+      return result;
     }),
   ]).then(async (results) => {
     if (gameView !== view || gameContentEpoch !== epoch) return results;
@@ -3137,9 +3291,8 @@ ipcMain.handle('window:titlebar-toggle', (event) => {
 
 ipcMain.handle('window:always-on-top:set', (event, enabled) => {
   if (
-    !mainWindow ||
-    mainWindow.isDestroyed() ||
-    event.sender.id !== mainWindow.webContents.id
+    !DESKTOP.alwaysOnTop || !store.getStatus().healthy ||
+    !isWindowControlSender(event) || typeof enabled !== 'boolean'
   ) return { alwaysOnTop: false };
   mainWindow.setAlwaysOnTop(!!enabled);
   currentConfig.view.alwaysOnTop = mainWindow.isAlwaysOnTop();
@@ -3161,7 +3314,7 @@ ipcMain.handle('window:mini:open', (event) => {
 ipcMain.handle('window:mini:controls', (event, changes) => {
   if (!miniWindowMode || !isWindowControlSender(event)) return null;
   const revealOnHover = changes?.revealOnHover;
-  if (typeof revealOnHover === 'boolean' && revealOnHover !== currentConfig.view.miniWindowRevealOnHover) {
+  if (DESKTOP.miniHover && typeof revealOnHover === 'boolean' && revealOnHover !== currentConfig.view.miniWindowRevealOnHover) {
     const updated = {
       ...currentConfig,
       view: { ...currentConfig.view, miniWindowRevealOnHover: revealOnHover },
@@ -3171,7 +3324,7 @@ ipcMain.handle('window:mini:controls', (event, changes) => {
   }
   const state = miniWindowMode.controls.update(changes);
   miniWindowOpacity = state.opacity;
-  return state;
+  return { ...state, desktop: DESKTOP };
 });
 
 ipcMain.handle('browser:custom-url:set', (event, rawUrl) => {
@@ -3197,7 +3350,9 @@ ipcMain.handle('browser:state', async () => {
       title: '',
       url: '',
       loading: false,
+      loadingSurface: false,
       canOpenMiniWindow: false,
+      desktop: DESKTOP,
       canGoBack: false,
       canGoForward: false,
       lastError: '',
@@ -3206,6 +3361,7 @@ ipcMain.handle('browser:state', async () => {
       audioMuted: false,
       sidebarCollapsed,
       scrollLevel: getScrollLevel(),
+      scrollMode: currentConfig.view.scrollMode,
       customUrl: currentConfig.view.customUrl || '',
       homeUrl: getHomeUrl(),
     };
@@ -3214,7 +3370,9 @@ ipcMain.handle('browser:state', async () => {
     title: gameView.webContents.getTitle(),
     url: gameView.webContents.getURL(),
     loading: gameView.webContents.isLoading(),
+    loadingSurface: gameViewLoadingMasked && !gameViewFallbackHidden,
     canOpenMiniWindow: !miniWindowMode && !miniWindowTask && canOpenMiniWindow(),
+    desktop: DESKTOP,
     canGoBack: gameView.webContents.navigationHistory.canGoBack(),
     canGoForward: gameView.webContents.navigationHistory.canGoForward(),
     lastError: '',
@@ -3223,6 +3381,7 @@ ipcMain.handle('browser:state', async () => {
     audioMuted: gameView.webContents.isAudioMuted(),
     sidebarCollapsed,
     scrollLevel: getScrollLevel(),
+    scrollMode: currentConfig.view.scrollMode,
     customUrl: currentConfig.view.customUrl || '',
     homeUrl: getHomeUrl(),
   };
@@ -3365,8 +3524,20 @@ ipcMain.handle('sidebar:transition-start', async (event, state) => {
   });
 });
 
-ipcMain.handle('scroll:set-level', (_, level) => {
+ipcMain.handle('scroll:set-level', (event, level) => {
+  if (!isWindowControlSender(event) || !store.getStatus().healthy) return { level: getScrollLevel() };
   return { level: setScrollLevel(level) };
+});
+
+ipcMain.handle('scroll:set-mode', (event, mode) => {
+  if (!isWindowControlSender(event) || !store.getStatus().healthy || mode !== normalizeScrollMode(mode)) {
+    return { mode: currentConfig.view.scrollMode };
+  }
+  const updated = { ...currentConfig, view: { ...currentConfig.view, scrollMode: mode } };
+  store.save(updated);
+  currentConfig = updated;
+  installAllGameFrameAdapters();
+  return { mode };
 });
 
 ipcMain.handle('language:set', (_, language) => {
@@ -3470,21 +3641,28 @@ ipcMain.handle('update:hide-progress', (event) => {
 });
 
 function writeClipboardText(text, clearPassword = false) {
-  if (clipboardClearTimer) clearTimeout(clipboardClearTimer);
-  clipboardClearTimer = null;
-  clipboard.writeText(text);
-  if (clearPassword && text) {
-    clipboardClearTimer = setTimeout(() => {
-      clipboardClearTimer = null;
-      try {
-        if (clipboard.readText() === text) clipboard.writeText('');
-      } catch (error) {
-        debugLog('clipboard-clear-error', error && (error.code || error.name) || 'Error');
-      }
-    }, 60000);
-    clipboardClearTimer.unref?.();
-  }
-  return true;
+  const write = clipboardTask.then(async () => {
+    await clipboard.writeText(text);
+    if (clipboardClearTimer) clearTimeout(clipboardClearTimer);
+    clipboardClearTimer = null;
+    if (clearPassword && text) {
+      const timer = setTimeout(() => {
+        clipboardTask = clipboardTask.then(async () => {
+          if (clipboardClearTimer !== timer) return;
+          clipboardClearTimer = null;
+          if (await clipboard.readText() === text) await clipboard.writeText('');
+        }).catch((error) => {
+          debugLog('clipboard-clear-error', error && (error.code || error.name) || 'Error');
+        });
+        return clipboardTask;
+      }, 60000);
+      clipboardClearTimer = timer;
+      timer.unref?.();
+    }
+    return true;
+  });
+  clipboardTask = write.catch(() => {});
+  return write;
 }
 
 ipcMain.handle('copy:text', (_, value) => {
@@ -3522,9 +3700,13 @@ ipcMain.handle('config:save', async (event, nextConfig) => {
 });
 
 const LEGACY_CREDENTIAL_FILES = [
-  path.join(LEGACY_USER_DATA, 'credentials.json'),
+  ...(IS_WINDOWS_X86 ? [] : [path.join(LEGACY_USER_DATA, 'credentials.json')]),
   path.join(USER_DATA, 'credentials.json'),
 ];
+
+function openProfileVault(filePath) {
+  return new PlainVault(filePath, () => store.getOrCreateKey());
+}
 
 function existingLegacyCredentialFiles() {
   return LEGACY_CREDENTIAL_FILES.filter((filePath) => fs.existsSync(filePath));
@@ -3533,17 +3715,25 @@ function existingLegacyCredentialFiles() {
 function readLegacyCredentials() {
   for (const filePath of existingLegacyCredentialFiles()) {
     try {
-      return new PlainVault(filePath).load();
+      const data = openProfileVault(filePath).load({ migrate: false });
+      if (Object.values(data).some(Boolean)) return data;
     } catch {}
   }
-  return emptyVault();
+  throw new Error('No readable legacy credentials were found.');
 }
 
 function migrateLegacyCredentials() {
+  if (!vault) return;
+  // Unlock or migrate the current vault before considering legacy files.
+  if (vault.status().error) return;
   for (const filePath of existingLegacyCredentialFiles()) {
     try {
-      const data = new PlainVault(filePath).load();
-      if (!vault.exists() && Object.values(data).some(Boolean)) vault.save(data);
+      const legacyVault = openProfileVault(filePath);
+      if (!vault.exists()) {
+        const data = legacyVault.load({ migrate: false });
+        if (Object.values(data).some(Boolean)) vault.save(data);
+      }
+      legacyVault.load();
     } catch (error) {
       debugLog('legacy-vault-migrate-error', error && (error.code || error.name) || 'Error');
     }
@@ -3556,13 +3746,14 @@ function maskSecret(value, length = 8) {
 }
 
 function vaultViewModel() {
-  const status = vault.status(true);
+  const status = vault?.status(true) || { exists: false, updatedAt: '', error: '' };
   const data = status.exists && !status.error ? status.data : emptyVault();
   return {
     exists: status.exists,
     updatedAt: status.updatedAt,
     error: status.error,
-    hasLegacyData: existingLegacyCredentialFiles().length > 0,
+    available: !!vault && !status.error,
+    hasLegacyData: !!vault && existingLegacyCredentialFiles().length > 0,
     fields: {
       email: data.email || '-',
       password: data.password ? maskSecret(data.password, 10) : '-',
@@ -3610,25 +3801,32 @@ function currentTotp(secret) {
   return String(code).padStart(6, '0');
 }
 
-ipcMain.handle('vault:status', () => vaultViewModel());
+function requireVault(event) {
+  if (!isWindowControlSender(event) || !vault) throw new Error('The password vault is unavailable.');
+  return vault;
+}
 
-ipcMain.handle('vault:edit-data', () => {
-  return vault.load();
+ipcMain.handle('vault:status', (event) => isWindowControlSender(event) ? vaultViewModel() : null);
+
+ipcMain.handle('vault:edit-data', (event) => {
+  return requireVault(event).load();
 });
 
-ipcMain.handle('vault:save', (_, payload) => {
-  vault.save(payload || emptyVault());
+ipcMain.handle('vault:save', (event, payload) => {
+  requireVault(event).save(payload || emptyVault());
   return vaultViewModel();
 });
 
-ipcMain.handle('vault:migrate-plaintext', () => {
-  const legacy = readLegacyCredentials();
-  vault.save(legacy);
+ipcMain.handle('vault:migrate-plaintext', (event) => {
+  const activeVault = requireVault(event);
+  if (activeVault.exists()) throw new Error('The password vault already exists.');
+  activeVault.save(readLegacyCredentials());
+  migrateLegacyCredentials();
   return vaultViewModel();
 });
 
-ipcMain.handle('vault:copy', (_, field) => {
-  const data = vault.load();
+ipcMain.handle('vault:copy', (event, field) => {
+  const data = requireVault(event).load();
   let value = '';
   if (field === 'email') value = data.email;
   else if (field === 'password') value = data.password;
@@ -3653,8 +3851,8 @@ function assertTrustedAutofillFrame(event) {
 
 ipcMain.handle('autofill:suggestion', (event) => {
   assertTrustedAutofillFrame(event);
-  const status = vault.status(true);
-  if (!status.exists || status.error) {
+  const status = vault?.status(true);
+  if (!status?.exists || status.error) {
     return {
       available: false,
       label: '',
@@ -3667,7 +3865,7 @@ ipcMain.handle('autofill:suggestion', (event) => {
 ipcMain.handle('autofill:fill', (event, payload) => {
   assertTrustedAutofillFrame(event);
   const kind = payload && payload.kind;
-  const values = getAutofillValues(vault.load(), kind, currentTotp);
+  const values = getAutofillValues(vault?.load() || emptyVault(), kind, currentTotp);
   return { ok: Object.values(values).some(Boolean), values };
 });
 
@@ -3785,17 +3983,32 @@ ipcMain.handle('cache:stats', async (_, force) => {
 });
 
 app.whenReady().then(() => {
+  initializeProfile();
   migrateLegacyCredentials();
   configureAboutPanel();
   setupAutoUpdater();
   Menu.setApplicationMenu(buildAppMenu());
   nativeTheme.on('updated', updateNativeAppearance);
+  screen.on('display-metrics-changed', () => {
+    updateDesktopWindowMinimum();
+    updateLayout(false);
+  });
   createWindow();
   if (!isUpdateProgressPreview()) setTimeout(() => checkForUpdates(), 3000);
   app.on('activate', () => {
     if (quitAfterFlush) return;
     if (miniWindowMode) closeMiniWindow();
     else if (BrowserWindow.getAllWindows().length === 0) createWindow();
+  });
+  app.on('second-instance', () => {
+    if (!mainWindow || mainWindow.isDestroyed() || quitAfterFlush) return;
+    if (miniWindowMode) {
+      closeMiniWindow();
+      return;
+    }
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.show();
+    mainWindow.focus();
   });
 });
 
@@ -3804,10 +4017,14 @@ app.on('window-all-closed', () => {
 });
 
 app.on('before-quit', (event) => {
+  if (quitFlushComplete) return;
+  event.preventDefault();
+  if (quitAfterFlush) return;
+  quitAfterFlush = true;
   stopGameClicker(true);
   stopAnonymousUsageForWindow();
-  if (quitAfterFlush) return;
-  event.preventDefault();
-  quitAfterFlush = true;
-  flushSessionData('before-quit').finally(() => flushDebugLog()).finally(() => app.quit());
+  flushSessionData('before-quit').finally(() => flushDebugLog()).finally(() => {
+    quitFlushComplete = true;
+    app.quit();
+  });
 });

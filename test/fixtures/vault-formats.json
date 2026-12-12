@@ -1,0 +1,27 @@
+{
+  "credentials": {
+    "email": "fixture@example.test",
+    "password": "fixture-password-密碼",
+    "twofa": "JBSWY3DPEHPK3PXP"
+  },
+  "plain": {
+    "email": "fixture@example.test",
+    "password": "fixture-password-密碼",
+    "twofa": "JBSWY3DPEHPK3PXP"
+  },
+  "embeddedKeyV2": {
+    "version": 2,
+    "algorithm": "aes-256-gcm",
+    "iv": "/Us+nGPHnZuhYBmW",
+    "tag": "aYTxxLgVl4Xf4ge421WaFw==",
+    "data": "OyoAIS0splURi7szINRU48R4u6Y3oo6l8/UZJHnWR/uUZA2vRDCZEdUFTb2IOkSNJfDhYL7I8Q4VGwjU2og5VoyJmlWEuZd5yZAiVIkEaENAQLbtrM+k6KkCsFU2M2D4"
+  },
+  "userKeyV2": {
+    "version": 2,
+    "algorithm": "aes-256-gcm",
+    "iv": "1Ah1sNIMBBGpfW8y",
+    "tag": "XxhzT/kEhiNICw58Qpsuug==",
+    "data": "w7pHkvAfunA2CnJTFiUf73QEvYXLwoqBJ3fXOrl7NFlkIZ/jyCFb5fRvp+pyhLUlr+5r1z0dJ28gmIfGT3A67WqAva4p62HNpVd8ne76NY/G8zcuftG/egIqMRJwUXXY",
+    "keySource": "user"
+  }
+}
