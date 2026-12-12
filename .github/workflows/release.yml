@@ -4,6 +4,9 @@ on:
   push:
     tags:
       - 'v*'
+      # 1.7.0 is published manually with unsigned Windows installers.
+      - '!v1.7.0'
+      - '!v1.7.0-winx86'
   workflow_dispatch:
 
 permissions:
