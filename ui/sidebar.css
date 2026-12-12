@@ -107,8 +107,54 @@ button:disabled {
 }
 
 body[data-native-frame] #chrome-bar {
-  padding-left: 18px;
-  -webkit-app-region: no-drag;
+  /* Window managers may put the system buttons on either side. */
+  --controls-left: env(titlebar-area-x, 0px);
+  --controls-width: env(titlebar-area-width, calc(100vw - 140px));
+  padding-left: calc(14px + var(--controls-left));
+  padding-right: calc(12px + clamp(0px, 100vw - var(--controls-left) - var(--controls-width), 180px));
+  background: var(--chrome-surface);
+}
+
+body[data-native-frame] .chrome-brand {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  letter-spacing: 0.1em;
+}
+
+body[data-native-frame] .chrome-brand::before {
+  content: "";
+  width: 24px;
+  height: 24px;
+  background: url("../resources/icon.png") center / contain no-repeat;
+}
+
+body[data-native-frame] .chrome-status {
+  padding-left: 12px;
+  border-left: 1px solid var(--line);
+}
+
+body[data-native-frame] .custom-url-control {
+  width: min(500px, 48vw);
+  display: flex;
+  align-items: center;
+}
+
+body[data-native-frame] .custom-url-control input {
+  flex: 1 1 0;
+  font: 12px/1.3 system-ui, sans-serif;
+  text-overflow: ellipsis;
+}
+
+body[data-native-frame] .custom-url-control .control {
+  font-size: 12px;
+  padding-inline: 13px;
+}
+
+body[data-native-frame] .titlebar-icon-button {
+  flex: none;
+  width: 30px;
+  height: 30px;
 }
 
 body[data-native-frame] #titlebar-double-click-zone,
@@ -118,10 +164,6 @@ body[data-native-frame] #titlebar-double-click-zone,
 
 .storage-notice {
   margin-bottom: 12px;
-}
-
-.scroll-mode-row {
-  margin-bottom: 8px;
 }
 
 .chrome-title {
@@ -193,6 +235,9 @@ body[data-native-frame] #titlebar-double-click-zone,
 
 .game-loading-dots > span {
   opacity: 0.24;
+}
+
+#game-loading-surface.loading .game-loading-dots > span {
   animation: game-loading-dot 1.2s ease-in-out infinite;
 }
 
@@ -221,15 +266,13 @@ body[data-native-frame] #titlebar-double-click-zone,
 
 @media (prefers-reduced-motion: reduce) {
   .game-loading-dots > span {
-    animation: none;
     opacity: 0.72;
   }
 
-  #sidebar,
-  #sidebar::before,
-  .sidebar-content,
-  .game-actions,
-  .sidebar-toggle-glyph {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
     transition: none !important;
   }
 }
@@ -456,6 +499,7 @@ h2 {
 }
 
 .titlebar-icon-button svg {
+  display: block;
   width: 14px;
   height: 14px;
   fill: none;
@@ -463,8 +507,22 @@ h2 {
   stroke-width: 1.8;
   stroke-linecap: round;
   stroke-linejoin: round;
-  transform: rotate(-35deg);
   transition: transform 160ms ease;
+}
+
+body[data-native-frame] .titlebar-icon-button svg {
+  width: 17px;
+  height: 17px;
+}
+
+#btn-always-on-top[aria-pressed="false"] svg {
+  transform: rotate(-35deg);
+}
+
+#btn-mini-window svg {
+  width: 19px;
+  height: 19px;
+  transform: rotate(35deg);
 }
 
 .titlebar-symbol.has-image {
@@ -518,6 +576,16 @@ body.mini-window-page #chrome-bar .volume-control input[type="range"] {
   }
 }
 
+@media (max-width: 460px) {
+  body[data-native-frame].mini-window-page #chrome-bar output {
+    display: none;
+  }
+
+  body[data-native-frame].mini-window-page #chrome-bar {
+    column-gap: 8px;
+  }
+}
+
 body.mini-window-page #game-loading-surface {
   right: 0;
   bottom: 0;
@@ -536,10 +604,6 @@ body.mini-window-page #game-loading-surface {
   color: var(--accent-ink);
   background: var(--accent);
   border-color: color-mix(in srgb, var(--accent) 75%, var(--line));
-}
-
-.titlebar-icon-button[aria-pressed="true"] svg {
-  transform: rotate(0deg);
 }
 
 .custom-url-control input {
@@ -638,6 +702,29 @@ body.mini-window-page #game-loading-surface {
   background: color-mix(in srgb, var(--surface) 82%, var(--sidebar));
 }
 
+.scroll-toggle {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  cursor: pointer;
+}
+
+#scroll-mode {
+  flex: none;
+  width: 17px;
+  height: 17px;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+#scroll-level:disabled {
+  opacity: 0.45;
+}
+
+.scroll-toggle > span,
 .scroll-control > div {
   display: grid;
   gap: 2px;

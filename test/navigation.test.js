@@ -103,7 +103,7 @@ test('keeps the sidebar toggle independent and resizes the live game in sync', (
   assert.match(gameFocus, /getComputedStyle\(frame\)[\s\S]*?computed\.transform/);
   assert.match(gameFocus, /prefersReducedMotion/);
   assert.match(renderer, /prefers-reduced-motion: reduce/);
-  assert.match(styles, /@media \(prefers-reduced-motion: reduce\)[\s\S]*?\.sidebar-toggle-glyph[\s\S]*?transition: none !important;/);
+  assert.match(styles, /@media \(prefers-reduced-motion: reduce\)[\s\S]*?\*::after\s*\{\s*animation: none !important;\s*transition: none !important;/);
   assert.match(main, /applyGamePresentation\(\{ animateScale: true, duration: 180 \}\)/);
   assert.doesNotMatch(main, /dumpPageState|focusTimers/);
 });

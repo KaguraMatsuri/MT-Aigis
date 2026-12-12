@@ -15,7 +15,12 @@
     <div id="titlebar-double-click-zone" aria-hidden="true"></div>
     <div class="custom-url-control">
       <button id="btn-mini-window" class="titlebar-icon-button" type="button" aria-label="摸鱼模式" title="摸鱼模式" data-i18n-aria="miniWindow" data-i18n-title="miniWindow" disabled>
-        <span class="titlebar-symbol" aria-hidden="true">🐟</span>
+        <span class="titlebar-symbol" aria-hidden="true">
+          <svg viewBox="0 0 24 24">
+            <path d="M2 12c2.2-4 5-6 8-6 3.4 0 6.3 2.6 8 5l4-3.5v9L18 13c-1.7 2.4-4.6 5-8 5-3 0-5.8-2-8-6Z"/>
+            <path d="M10 6.2a10.5 10.5 0 0 1 0 11.6M6.8 11.3h.1"/>
+          </svg>
+        </span>
       </button>
       <button id="btn-always-on-top" class="titlebar-icon-button" type="button" aria-pressed="false" aria-label="窗口置顶" title="窗口置顶">
         <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -29,7 +34,12 @@
     <div class="mini-window-controls volume-control">
       <button id="mini-reveal" class="titlebar-icon-button" type="button"
         aria-label="鼠标移动过来显示 移走隐藏" title="鼠标移动过来显示 移走隐藏" data-i18n-aria="miniReveal" data-i18n-title="miniReveal" aria-pressed="true" disabled>
-        <span class="titlebar-symbol" aria-hidden="true">◉</span>
+        <span class="titlebar-symbol" aria-hidden="true">
+          <svg viewBox="0 0 24 24">
+            <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/>
+            <circle cx="12" cy="12" r="3"/>
+          </svg>
+        </span>
       </button>
       <input id="mini-opacity" type="range" min="20" max="100" value="100" aria-label="透明度" title="透明度" data-i18n-aria="miniOpacity" data-i18n-title="miniOpacity">
       <output id="mini-opacity-value" for="mini-opacity">100%</output>
@@ -83,19 +93,15 @@
           <button id="btn-zoom-in" class="control" aria-label="放大" data-i18n-aria="zoomIn">＋</button>
         </div>
 
-        <div class="settings-row scroll-mode-row">
-          <label for="scroll-mode" data-i18n="scrollResponse">滚动</label>
-          <select id="scroll-mode" disabled>
-            <option value="system" data-i18n="scrollSystem">跟随系统</option>
-            <option value="adjusted" data-i18n="scrollAdjusted">自定义速度</option>
-          </select>
-        </div>
-        <div id="scroll-speed" class="scroll-control hidden">
-          <div>
-            <label for="scroll-level" data-i18n="scrollSpeed">速度</label>
-            <small id="scroll-level-label"></small>
-          </div>
-          <input id="scroll-level" type="range" min="1" max="5" step="1" value="5">
+        <div id="scroll-speed" class="scroll-control">
+          <label class="scroll-toggle" data-i18n-title="scrollAdjusted">
+            <span>
+              <span id="scroll-title" data-i18n="scrollResponse">滚动</span>
+              <small id="scroll-level-label"></small>
+            </span>
+            <input id="scroll-mode" type="checkbox" aria-label="自定义速度" data-i18n-aria="scrollAdjusted" aria-controls="scroll-level" disabled>
+          </label>
+          <input id="scroll-level" type="range" aria-labelledby="scroll-title" aria-describedby="scroll-level-label" min="1" max="5" step="1" value="5" disabled>
         </div>
 
         <section class="card game-news-card">
@@ -317,7 +323,7 @@
         <section class="card about-card">
           <p class="card-kicker" data-i18n="aboutKicker">关于</p>
           <h2>MT-Aigis</h2>
-          <p><span data-i18n="version">版本</span>: <strong id="about-version">1.6.0</strong></p>
+          <p><span data-i18n="version">版本</span>: <strong id="about-version">1.7.0</strong></p>
           <p><span data-i18n="author">作者</span>: <strong id="about-author">No.zomu (KaguraMatsuri)</strong></p>
           <button class="copy-line" data-copy="SeaRoach@proton.me">
             <span data-i18n="contact">联系方式</span>

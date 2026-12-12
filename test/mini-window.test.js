@@ -8,7 +8,7 @@ const { pathToFileURL } = require('node:url');
 const vm = require('node:vm');
 const { createMiniWindowControls } = require('../lib/mini-window');
 const { getDesktopCapabilities } = require('../lib/desktop-platform');
-const { isAdaptedPage, DEFAULT_URL } = require('../lib/navigation');
+const { isAdaptedPage, isWebUrl, DEFAULT_URL } = require('../lib/navigation');
 const { defaultConfig, SecureConfigStore } = require('../lib/secure-config');
 
 class TestWindow extends EventEmitter {
@@ -257,7 +257,8 @@ function hostFixture(t, { config = defaultConfig(), store = { save() {} }, deskt
     path, pathToFileURL, __dirname: root, process: { platform: 'darwin' }, TOP_BAR_H: 48,
     DESKTOP: desktop, quitFlushComplete: false, flushSessionData: () => Promise.resolve(),
     BOTTOM_BAR_H: 52, SIDEBAR_OPEN_WIDTH: 360, SIDEBAR_CLOSED_WIDTH: 44, sidebarCollapsed: false,
-    mainWindow, gameView, overlayView, currentConfig: config, store, setTimeout, clearTimeout,
+    mainWindow, gameView, overlayView, currentConfig: config,
+    store: { getStatus: () => ({ healthy: true }), ...store }, setTimeout, clearTimeout,
     app, miniWindowMode: null, miniWindowTask: null, miniWindowOpacity: 100,
     gameContentReady: true, gameContentSize: { width: 960, height: 640 }, gameContentEpoch: 0,
     gameViewLoadingMasked: false, gameViewFallbackHidden: false,
@@ -266,7 +267,7 @@ function hostFixture(t, { config = defaultConfig(), store = { save() {} }, deskt
       getDisplayMatching() { return { workArea: { x: 0, y: 24, width: 1600, height: 900 } }; },
       getCursorScreenPoint() { return { x: 0, y: 0 }; },
     },
-    isGameUrl: isAdaptedPage, createMiniWindowControls,
+    isGameUrl: isAdaptedPage, isWebUrl, createMiniWindowControls,
     sendToRenderer(channel, state) { mainWindow.webContents.send(channel, state); },
     stopGameClicker() {}, updateLayout() { context.applyGameViewBounds(); }, debugLog() {},
     BrowserWindow: class { constructor() { assert.fail('Compact mode must reuse the existing window'); } },
@@ -335,6 +336,27 @@ test('resizes and restores the same window without moving the live game or overl
   assert.deepEqual(window.messages.at(-1), { channel: 'window:mini:state', state: null });
 });
 
+test('Windows and X11 can enter mini mode from login and custom web pages, including from maximized', async t => {
+  for (const desktop of [getDesktopCapabilities('win32'), getDesktopCapabilities('linux', { XDG_SESSION_TYPE: 'x11' })]) {
+    const h = hostFixture(t, { desktop });
+    h.context.gameContentReady = false;
+    h.context.gameContentSize = null;
+    h.mainWindow.maximize();
+    for (const url of ['https://accounts.dmm.com/service/login/', 'https://example.test/']) {
+      h.gameView.webContents.getURL = () => url;
+      h.context.overlayState = { kind: 'app-update' };
+      assert.equal(await h.open(), false);
+      h.context.overlayState = null;
+      assert.equal(await h.open(), true);
+      assert.equal(h.mainWindow.isMaximized(), false);
+      assert.equal(await h.close(), true);
+      assert.equal(h.mainWindow.isMaximized(), true);
+    }
+    h.gameView.webContents.getURL = () => 'file:///not-a-web-page';
+    assert.equal(await h.open(), false);
+  }
+});
+
 test('supports manual mini mode on X11 and keeps the full window on Wayland', async (t) => {
   const x11 = hostFixture(t, { desktop: getDesktopCapabilities('linux', { XDG_SESSION_TYPE: 'x11' }) });
   x11.mainWindow.setOpacity = () => assert.fail('X11 mini mode never changes opacity');
@@ -366,6 +388,15 @@ test('waits for session persistence once before closing a regular window', async
   finish();
   await new Promise(setImmediate);
   assert.equal(h.mainWindow.isDestroyed(), true);
+});
+
+test('a locked configuration cannot hide the recovery notice behind a loading mini window', async (t) => {
+  const h = hostFixture(t, { store: { getStatus: () => ({ healthy: false }) } });
+  h.context.gameViewLoadingMasked = true;
+  h.context.gameContentReady = false;
+  h.gameView.webContents.getURL = () => '';
+  assert.equal(await h.open(), false);
+  assert.equal(h.context.miniWindowMode, null);
 });
 
 test('switches while the same game view is still loading', async (t) => {

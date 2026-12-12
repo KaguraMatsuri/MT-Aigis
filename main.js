@@ -91,7 +91,7 @@ const GAME_URL = DEFAULT_URL;
 const ZOOM_STEP = 0.1;
 const ZOOM_MIN = 0.7;
 const ZOOM_MAX = 2.5;
-const APP_DISPLAY_VERSION = '1.6.0';
+const APP_DISPLAY_VERSION = '1.7.0';
 const AUTHOR_NAME = 'No.zomu (KaguraMatsuri)';
 const CONTACT_EMAIL = 'SeaRoach@proton.me';
 const QQ_GROUP = '1283962190';
@@ -154,7 +154,7 @@ const APP_TEXT = {
     aboutMenu: '关于 MT-Aigis',
     quitMenu: '退出 MT-Aigis',
     aboutTitle: '关于 MT-Aigis',
-    subtitle: '千年战争Aigis macOS Client',
+    subtitle: '千年战争 Aigis',
     contact: '联系方式',
     qq: 'QQ',
     copyright: `作者 ${AUTHOR_NAME}`,
@@ -194,7 +194,7 @@ const APP_TEXT = {
     aboutMenu: '關於 MT-Aigis',
     quitMenu: '結束 MT-Aigis',
     aboutTitle: '關於 MT-Aigis',
-    subtitle: '千年戰爭Aigis macOS Client',
+    subtitle: '千年戰爭 Aigis',
     contact: '聯絡方式',
     qq: 'QQ',
     copyright: `作者 ${AUTHOR_NAME}`,
@@ -234,7 +234,7 @@ const APP_TEXT = {
     aboutMenu: 'About MT-Aigis',
     quitMenu: 'Quit MT-Aigis',
     aboutTitle: 'About MT-Aigis',
-    subtitle: '千年戦争アイギス macOS Client',
+    subtitle: 'Millennium War Aigis',
     contact: 'Contact',
     qq: 'QQ',
     copyright: `Author ${AUTHOR_NAME}`,
@@ -274,7 +274,7 @@ const APP_TEXT = {
     aboutMenu: 'MT-Aigis について',
     quitMenu: 'MT-Aigis を終了',
     aboutTitle: 'MT-Aigis について',
-    subtitle: '千年戦争アイギス macOS Client',
+    subtitle: '千年戦争アイギス',
     contact: '連絡先',
     qq: 'QQ',
     copyright: `作者 ${AUTHOR_NAME}`,
@@ -379,6 +379,7 @@ let navigationMode = 'boot';
 let sessionFlushTimer = null;
 let sessionFlushTask = null;
 let clipboardClearTimer = null;
+let clipboardTask = Promise.resolve();
 let gameContentReady = false;
 let gameContentSize = null;
 let gameContentEpoch = 0;
@@ -567,9 +568,19 @@ function gameRingColor() {
   return currentScheme() === 'dark' ? THEME_COLORS.ringDark : THEME_COLORS.ringLight;
 }
 
+function desktopTitleBarOverlay() {
+  const dark = nativeTheme.shouldUseDarkColors;
+  return {
+    color: dark ? '#1c1c1e' : '#f2f2f7',
+    symbolColor: dark ? '#f5f5f7' : '#1c1c1e',
+    height: TOP_BAR_H,
+  };
+}
+
 function updateNativeAppearance() {
   if (mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.setBackgroundColor(gameFillColor());
+    if (!IS_MAC) mainWindow.setTitleBarOverlay(desktopTitleBarOverlay());
   }
   if (gameView && !gameView.webContents.isDestroyed()) {
     gameView.setBackgroundColor(gameFillColor());
@@ -579,8 +590,9 @@ function updateNativeAppearance() {
 
 function applyPreferredAppearance() {
   const view = currentConfig.view;
-  const fullscreen = mainWindow && !mainWindow.isDestroyed() && mainWindow.isFullScreen();
-  const source = view.darkFullscreen && fullscreen ? 'dark' : view.themeSource;
+  const expanded = mainWindow && !mainWindow.isDestroyed() &&
+    (mainWindow.isFullScreen() || (!IS_MAC && mainWindow.isMaximized()));
+  const source = view.darkFullscreen && expanded ? 'dark' : view.themeSource;
   if (nativeTheme.themeSource !== source) nativeTheme.themeSource = source;
 }
 
@@ -1244,6 +1256,7 @@ function createWindow() {
     acceptFirstMouse: IS_MAC,
     show: false,
     ...NATIVE_TITLE_BAR,
+    ...(!IS_MAC && { titleBarStyle: 'hidden', titleBarOverlay: desktopTitleBarOverlay() }),
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
@@ -1262,8 +1275,9 @@ function createWindow() {
   mainWindow.on('resize', applyPreferredAppearance);
   mainWindow.on('resize', updateLayout);
   mainWindow.on('move', updateDesktopWindowMinimum);
-  mainWindow.on('enter-full-screen', applyPreferredAppearance);
-  mainWindow.on('leave-full-screen', applyPreferredAppearance);
+  for (const event of ['enter-full-screen', 'leave-full-screen', 'maximize', 'unmaximize', 'restore', 'show']) {
+    mainWindow.on(event, applyPreferredAppearance);
+  }
   mainWindow.on('blur', () => stopGameClicker(true));
   mainWindow.on('focus', () => {
     if (miniWindowMode && overlayState) overlayView?.webContents.focus();
@@ -1346,11 +1360,13 @@ function createWindow() {
 }
 
 function canOpenMiniWindow() {
-  return DESKTOP.miniWindow && !!mainWindow && !mainWindow.isDestroyed() &&
-    !!gameView && !gameView.webContents.isDestroyed() && !gameViewFallbackHidden &&
-    !overlayState && !updatePrompt &&
-    !clickerWarningTask && !sidebarTransitionActive && !quitAfterFlush &&
-    (gameViewLoadingMasked || (gameContentReady && isGameUrl(gameView.webContents.getURL())));
+  if (!DESKTOP.miniWindow || !mainWindow || mainWindow.isDestroyed() ||
+    !gameView || gameView.webContents.isDestroyed() || gameViewFallbackHidden ||
+    overlayState || updatePrompt || clickerWarningTask || sidebarTransitionActive || quitAfterFlush) return false;
+  if (gameViewLoadingMasked) return store.getStatus().healthy;
+  const url = gameView.webContents.getURL();
+  // Windows and X11 reuse the same web view even on login and custom pages.
+  return DESKTOP.platform === 'darwin' ? gameContentReady && isGameUrl(url) : isWebUrl(url);
 }
 
 function setMiniWindowFullScreen(window, enabled) {
@@ -2415,8 +2431,9 @@ function getPublicConfig() {
 
 function setScrollLevel(value) {
   const level = normalizeScrollLevel(value);
-  currentConfig.view.scrollLevel = level;
-  store.save(currentConfig);
+  const updated = { ...currentConfig, view: { ...currentConfig.view, scrollLevel: level } };
+  store.save(updated);
+  currentConfig = updated;
   installAllGameFrameAdapters();
   return level;
 }
@@ -2912,6 +2929,7 @@ function syncGameViewVisibility() {
   if (!gameView || gameView.webContents.isDestroyed()) return false;
   if (gameViewLoadingMasked || gameViewFallbackHidden) stopGameClicker();
   gameView.setVisible(!gameViewLoadingMasked && !gameViewFallbackHidden);
+  sendToRenderer('browser:loading-surface', gameViewLoadingMasked && !gameViewFallbackHidden);
   return true;
 }
 
@@ -3332,6 +3350,7 @@ ipcMain.handle('browser:state', async () => {
       title: '',
       url: '',
       loading: false,
+      loadingSurface: false,
       canOpenMiniWindow: false,
       desktop: DESKTOP,
       canGoBack: false,
@@ -3351,6 +3370,7 @@ ipcMain.handle('browser:state', async () => {
     title: gameView.webContents.getTitle(),
     url: gameView.webContents.getURL(),
     loading: gameView.webContents.isLoading(),
+    loadingSurface: gameViewLoadingMasked && !gameViewFallbackHidden,
     canOpenMiniWindow: !miniWindowMode && !miniWindowTask && canOpenMiniWindow(),
     desktop: DESKTOP,
     canGoBack: gameView.webContents.navigationHistory.canGoBack(),
@@ -3621,21 +3641,28 @@ ipcMain.handle('update:hide-progress', (event) => {
 });
 
 function writeClipboardText(text, clearPassword = false) {
-  if (clipboardClearTimer) clearTimeout(clipboardClearTimer);
-  clipboardClearTimer = null;
-  clipboard.writeText(text);
-  if (clearPassword && text) {
-    clipboardClearTimer = setTimeout(() => {
-      clipboardClearTimer = null;
-      try {
-        if (clipboard.readText() === text) clipboard.writeText('');
-      } catch (error) {
-        debugLog('clipboard-clear-error', error && (error.code || error.name) || 'Error');
-      }
-    }, 60000);
-    clipboardClearTimer.unref?.();
-  }
-  return true;
+  const write = clipboardTask.then(async () => {
+    await clipboard.writeText(text);
+    if (clipboardClearTimer) clearTimeout(clipboardClearTimer);
+    clipboardClearTimer = null;
+    if (clearPassword && text) {
+      const timer = setTimeout(() => {
+        clipboardTask = clipboardTask.then(async () => {
+          if (clipboardClearTimer !== timer) return;
+          clipboardClearTimer = null;
+          if (await clipboard.readText() === text) await clipboard.writeText('');
+        }).catch((error) => {
+          debugLog('clipboard-clear-error', error && (error.code || error.name) || 'Error');
+        });
+        return clipboardTask;
+      }, 60000);
+      clipboardClearTimer = timer;
+      timer.unref?.();
+    }
+    return true;
+  });
+  clipboardTask = write.catch(() => {});
+  return write;
 }
 
 ipcMain.handle('copy:text', (_, value) => {

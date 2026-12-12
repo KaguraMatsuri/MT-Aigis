@@ -29,17 +29,19 @@ test('uses the official compiled macOS Icon asset', () => {
   assert.match(afterPack, /CFBundleIconName', '-string', 'Icon'/);
 });
 
-test('keeps the 1.6.0 display and bundle version aligned', () => {
+test('keeps the display, installer and bundle versions aligned', () => {
   const packageJson = JSON.parse(read('package.json'));
 
-  assert.equal(packageJson.version, '1.6.0');
+  const { version } = packageJson;
   const lock = JSON.parse(read('package-lock.json'));
-  assert.equal(lock.version, packageJson.version);
-  assert.equal(lock.packages[''].version, packageJson.version);
-  assert.equal(packageJson.build.mac.bundleVersion, '1.6.0');
-  assert.match(read('main.js'), /APP_DISPLAY_VERSION = '1\.6\.0'/);
-  assert.match(read('ui/index.html'), /about-version">1\.6\.0</);
-  assert.match(read('ui/about.html'), /version-value">1\.6\.0</);
+  assert.equal(lock.version, version);
+  assert.equal(lock.packages[''].version, version);
+  assert.equal(packageJson.build.mac.bundleVersion, version);
+  assert.equal(read('main.js').match(/APP_DISPLAY_VERSION = '([^']+)'/)?.[1], version);
+  assert.equal(read('ui/index.html').match(/id="about-version">([^<]+)</)?.[1], version);
+  const about = read('ui/about.html');
+  assert.equal(about.match(/id="version-value">([^<]+)</)?.[1], version);
+  assert.equal(about.match(/params\.get\('version'\) \|\| '([^']+)'/)?.[1], version);
 });
 
 test('keeps the QQ contact aligned across both about views', () => {

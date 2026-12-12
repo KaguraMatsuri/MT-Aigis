@@ -1,6 +1,6 @@
 {
   "name": "mt-aigis",
-  "version": "1.6.0",
+  "version": "1.7.0",
   "author": "No.zomu (KaguraMatsuri)",
   "license": "MIT",
   "description": "Unofficial Millennium War Aigis desktop client",
@@ -63,7 +63,7 @@
     "mac": {
       "category": "public.app-category.games",
       "icon": "resources/MT-Aigis.icon",
-      "bundleVersion": "1.6.0",
+      "bundleVersion": "1.7.0",
       "minimumSystemVersion": "15.0",
       "executableName": "MT-Aigis",
       "target": [

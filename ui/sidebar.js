@@ -7,6 +7,7 @@
   var vaultState = null;
   var storageStatus = null;
   var scrollModePending = false;
+  var scrollLevelRequest = null;
   var gameNewsState = null;
   var currentGameNewsUrl = '';
   var sidebarTransitionTask = null;
@@ -62,8 +63,6 @@
       updateKicker: '更新',
       aboutKicker: '关于',
       scrollResponse: '滚动',
-      scrollSpeed: '速度',
-      scrollSystem: '跟随系统',
       scrollAdjusted: '自定义速度',
       storageTemporary: '系统密钥环不可用。当前设置和登录状态只保留到退出，密码库已暂停。',
       storageLocked: '无法解锁已保存的配置。游戏连接已暂停，请解锁系统密钥存储后重启。',
@@ -114,7 +113,7 @@
       version: '版本',
       author: '作者',
       contact: '联系方式',
-      gameName: '千年战争Aigis macOS Client',
+      gameName: '千年战争 Aigis',
       qqServer: 'QQ',
       muted: '恢复声音',
       unmuted: '静音游戏',
@@ -210,8 +209,6 @@
       updateKicker: '更新',
       aboutKicker: '關於',
       scrollResponse: '捲動',
-      scrollSpeed: '速度',
-      scrollSystem: '跟隨系統',
       scrollAdjusted: '自訂速度',
       storageTemporary: '系統密鑰圈無法使用。目前設定和登入狀態只保留到結束，密碼庫已暫停。',
       storageLocked: '無法解鎖已儲存的設定。遊戲連線已暫停，請解鎖系統密鑰儲存後重新啟動。',
@@ -262,7 +259,7 @@
       version: '版本',
       author: '作者',
       contact: '聯絡方式',
-      gameName: '千年戰爭Aigis macOS Client',
+      gameName: '千年戰爭 Aigis',
       qqServer: 'QQ',
       muted: '恢復聲音',
       unmuted: '靜音遊戲',
@@ -358,8 +355,6 @@
       updateKicker: 'Update',
       aboutKicker: 'About',
       scrollResponse: 'Scroll',
-      scrollSpeed: 'Speed',
-      scrollSystem: 'Follow system',
       scrollAdjusted: 'Custom speed',
       storageTemporary: 'The system keyring is unavailable. Settings and sign-in last until you quit. The password vault is disabled.',
       storageLocked: 'Saved settings could not be unlocked. The game connection is paused. Unlock system credential storage and restart.',
@@ -410,7 +405,7 @@
       version: 'Version',
       author: 'Author',
       contact: 'Contact',
-      gameName: '千年戦争アイギス macOS Client',
+      gameName: 'Millennium War Aigis',
       qqServer: 'QQ',
       muted: 'Unmute',
       unmuted: 'Mute Game',
@@ -506,8 +501,6 @@
       updateKicker: 'アップデート',
       aboutKicker: '情報',
       scrollResponse: 'スクロール',
-      scrollSpeed: '速度',
-      scrollSystem: 'システム設定に従う',
       scrollAdjusted: '速度を指定',
       storageTemporary: 'システムのキーリングを利用できません。設定とログイン状態は終了時まで保持されます。パスワード保管庫は無効です。',
       storageLocked: '保存済みの設定を解除できないため、ゲームの接続を一時停止しました。システムの資格情報をロック解除して再起動してください。',
@@ -558,7 +551,7 @@
       version: 'バージョン',
       author: '作者',
       contact: '連絡先',
-      gameName: '千年戦争アイギス macOS Client',
+      gameName: '千年戦争アイギス',
       qqServer: 'QQ',
       muted: '音声を戻す',
       unmuted: 'ゲームをミュート',
@@ -863,11 +856,14 @@
         byId('page-title').textContent = browser.title || 'MT-Aigis';
         byId('page-url').textContent = browser.url || 'https://play.games.dmm.com/game/aigisc';
         byId('zoom-value').textContent = Math.round((browser.zoomFactor || 1) * 100) + '%';
-        updateScrollControl(browser.scrollLevel || 5);
+        if (!scrollLevelRequest && !byId('scroll-level').matches(':active')) {
+          updateScrollControl(browser.scrollLevel || 5);
+        }
         if (!scrollModePending) updateScrollMode(browser.scrollMode);
       }
       var status = browser.loading ? t('loading') : t('gameSession');
       if (byId('top-status').textContent !== status) byId('top-status').textContent = status;
+      updateLoadingSurface(browser.loadingSurface);
       byId('btn-mini-window').disabled = !browser.canOpenMiniWindow;
       applyCustomUrlState(browser);
       syncMuteState(!!browser.audioMuted);
@@ -880,6 +876,10 @@
       byId('top-status').textContent = t('error');
       setRuntime(errorText(error), true);
     });
+  }
+
+  function updateLoadingSurface(active) {
+    byId('game-loading-surface').classList.toggle('loading', active === true);
   }
 
   function renderNetworkStatus(network) {
@@ -1156,8 +1156,9 @@
 
   function updateScrollMode(mode) {
     if (!mode) return;
-    byId('scroll-mode').value = mode;
-    byId('scroll-speed').classList.toggle('hidden', mode !== 'adjusted');
+    var toggle = byId('scroll-mode');
+    toggle.checked = mode === 'adjusted';
+    byId('scroll-level').disabled = toggle.disabled || !toggle.checked;
   }
 
   function renderCache(stats) {
@@ -1612,23 +1613,37 @@
     updateScrollControl(this.value);
   });
   byId('scroll-level').addEventListener('change', function () {
-    api.invoke('scroll:set-level', Number(this.value)).then(function (result) {
-      updateScrollControl(result.level);
+    var slider = this;
+    var request = api.invoke('scroll:set-level', Number(slider.value));
+    scrollLevelRequest = request;
+    request.then(function (result) {
+      if (scrollLevelRequest !== request) return;
+      scrollLevelRequest = null;
+      if (!slider.matches(':active')) updateScrollControl(result.level);
       setRuntime(t('scrollSaved'), false);
-    }).catch(function (error) { setRuntime(errorText(error), true); });
+    }, function (error) {
+      if (scrollLevelRequest !== request) return;
+      scrollLevelRequest = null;
+      setRuntime(errorText(error), true);
+      refreshBrowserState();
+    });
   });
   byId('scroll-mode').addEventListener('change', function () {
     var control = this;
+    var mode = control.checked ? 'adjusted' : 'system';
+    var savedMode = control.checked ? 'system' : 'adjusted';
     scrollModePending = true;
     control.disabled = true;
-    api.invoke('scroll:set-mode', control.value).then(function (result) {
-      updateScrollMode(result.mode);
+    byId('scroll-level').disabled = true;
+    api.invoke('scroll:set-mode', mode).then(function (result) {
+      savedMode = result.mode;
       setRuntime(t('scrollSaved'), false);
     }).catch(function (error) {
       setRuntime(errorText(error), true);
     }).finally(function () {
       scrollModePending = false;
       control.disabled = false;
+      updateScrollMode(savedMode);
       refreshBrowserState();
     });
   });
@@ -1794,6 +1809,7 @@
   });
 
   api.on('browser:title', function (title) { byId('page-title').textContent = title || 'MT-Aigis'; });
+  api.on('browser:loading-surface', updateLoadingSurface);
   api.on('browser:error', function (message) { setRuntime(message || t('loadFailed'), true); });
   api.on('sidebar:state', function (state) { applySidebarState(!!state.collapsed, false); });
   api.on('window:mini:state', function (state) {
@@ -1823,7 +1839,6 @@
     }
     var locked = storageStatus && storageStatus.healthy === false;
     byId('scroll-mode').disabled = !!locked;
-    byId('scroll-level').disabled = !!locked;
     byId('btn-clear-cookies').disabled = !!locked;
     renderClicker(config.clicker, true);
     applySidebarState(!!(config.view && config.view.sidebarCollapsed), false);

@@ -27,9 +27,9 @@
 
 ### 主要功能
 
-- [适配] 游戏侧栏可切换系统滚动与五档自定义速度。macOS 默认使用自定义速度，Windows 和 Linux 默认跟随系统。
+- [适配] 勾选游戏侧栏「滚动」旁的复选框即可使用五档自定义滚动速度，取消勾选后跟随系统。macOS 默认勾选，Windows 和 Linux 默认不勾选。
 - [适配] 图标: 为 macOS 26 / 27 进行图标 (深色模式 / 浅色模式 / 透明模式 / 色彩模式) 的适配.
-- [适配] 配色可跟随系统或手动选择浅色、深色。全屏深色可单独开启，退出全屏后恢复所选配色。
+- [适配] 配色可跟随系统或手动选择浅色、深色。可开启全屏自动深色，Windows 和 Linux 在最大化时也会生效，还原窗口后恢复所选配色。
 - [适配] 语言可跟随系统切换简体中文、繁体中文、英文和日文，也可手动选择。
 - [适配] 画面: 可随客户端窗口变化自调整游戏窗口.
 - [功能] 关闭或调节游戏音量.
@@ -76,9 +76,9 @@ xattr -dr com.apple.quarantine /Applications/MT-Aigis.app
 
 ### 主要功能
 
-- [適配] 遊戲側欄可切換系統捲動和五段自訂速度。macOS 預設使用自訂速度，Windows 與 Linux 預設跟隨系統。
+- [適配] 勾選遊戲側欄「捲動」旁的核取方塊即可使用五段自訂速度，取消勾選後跟隨系統。macOS 預設勾選，Windows 與 Linux 預設不勾選。
 - [適配] 圖示：適配 macOS 26 / 27 的深色、淺色、透明與色彩模式圖示。
-- [適配] 配色可跟隨系統或手動切換淺色、深色。全螢幕深色可單獨切換，離開全螢幕時恢復所選配色。
+- [適配] 配色可跟隨系統或手動選擇淺色、深色。可開啟全螢幕自動深色，Windows 與 Linux 在視窗最大化時也會生效，還原視窗後恢復所選配色。
 - [適配] 語言可跟隨系統切換簡體中文、繁體中文、英文與日文，也可手動選擇。
 - [適配] 畫面：可隨用戶端視窗變化自動調整遊戲視窗。
 - [功能] 關閉或調節遊戲音量.
@@ -125,9 +125,9 @@ If you need anything, feel free to reach me through NGA, Tieba, or QQ (128396219
 
 ### Main Features
 
-- [Compatibility] The game sidebar offers system scrolling and five custom speeds. macOS defaults to custom speed. Windows and Linux follow the system by default.
+- [Compatibility] Select the checkbox next to “Scroll” in the game sidebar to choose from five speeds. Clear it to use system scrolling. It is selected by default on macOS and cleared on Windows and Linux.
 - [Compatibility] Icon: Supports the dark, light, clear, and tinted icon appearances used by macOS 26 / 27.
-- [Compatibility] The app can follow the system appearance or use light or dark mode. An independent fullscreen setting can force dark mode and restore the preferred appearance on exit.
+- [Compatibility] Choose system, light or dark appearance. Automatic dark mode applies in fullscreen and to maximized windows on Windows and Linux. Restoring the window brings back your chosen appearance.
 - [Compatibility] The app can follow the system language or use Simplified Chinese, Traditional Chinese, English, or Japanese.
 - [Compatibility] Game View: Automatically adjusts the game view when the client window changes size.
 - [Feature] Mute or adjust the game volume.

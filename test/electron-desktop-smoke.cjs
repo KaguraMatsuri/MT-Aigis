@@ -86,10 +86,18 @@ async function smoke() {
     assert.equal(config.storage.backend, process.env.MT_AIGIS_TEST_STORAGE);
   }
   assert.equal(config.view.scrollMode, mac ? 'adjusted' : 'system');
+  assert.equal(config.view.darkFullscreen, true);
   await until(() => run("!document.getElementById('scroll-mode').disabled"));
   assert.equal(await run("document.body.hasAttribute('data-native-frame')"), !mac);
   assert.equal(await run("document.getElementById('btn-mini-window').hidden"), !config.desktop.miniWindow);
-  assert.equal(await run("document.getElementById('scroll-speed').classList.contains('hidden')"), !mac);
+  assert.equal(await run("document.getElementById('scroll-mode').type"), 'checkbox');
+  assert.equal(await run("document.getElementById('scroll-mode').checked"), mac);
+  assert.equal(await run("document.getElementById('scroll-level').disabled"), !mac);
+  assert.equal(await run("document.getElementById('scroll-speed').classList.contains('hidden')"), false);
+  if (!mac) {
+    assert.equal(await run("!!document.querySelector('#btn-mini-window svg')"), true);
+    assert.equal(await run("!!document.querySelector('#mini-reveal svg')"), true);
+  }
   if (config.storage.temporary) {
     assert.equal(await run("document.getElementById('storage-notice').hidden"), false);
     assert.equal((await run("window.mtAigis.invoke('vault:status')")).available, false);
@@ -105,10 +113,53 @@ async function smoke() {
     input.value = ${JSON.stringify(value)};
     input.dispatchEvent(new Event('change', { bubbles: true }));
   })()`);
-  await changeSelect('scroll-mode', mac ? 'system' : 'adjusted');
-  await until(() => run(`document.getElementById('scroll-speed').classList.contains('hidden') === ${mac}`));
+  assert.equal(await run("document.getElementById('scroll-level').getAttribute('aria-labelledby')"), 'scroll-title');
+  for (const [language, label, speed] of [
+    ['zh', '滚动', '快速'], ['zh-Hant', '捲動', '快速'], ['en', 'Scroll', 'Fast'], ['ja', 'スクロール', '高速'],
+  ]) {
+    await changeSelect('language-select', language);
+    await until(() => run(`document.getElementById('scroll-title').textContent === ${JSON.stringify(label)}`));
+    assert.equal(await run("document.getElementById('scroll-level-label').textContent"), speed);
+    assert.equal(await run("document.getElementById('scroll-mode').checked"), mac);
+  }
+  await run("document.getElementById('scroll-mode').click()");
+  await until(() => run("!document.getElementById('scroll-mode').disabled"));
+  assert.equal(await run("document.getElementById('scroll-mode').checked"), !mac);
+  assert.equal(await run("document.getElementById('scroll-level').disabled"), mac);
   const browser = await run("window.mtAigis.invoke('browser:state')");
   assert.equal(browser.scrollMode, mac ? 'system' : 'adjusted');
+  assert.equal(await run("document.getElementById('scroll-title').textContent"), 'スクロール');
+  if (mac) {
+    await run("document.getElementById('scroll-mode').click()");
+    await until(() => run("!document.getElementById('scroll-level').disabled"));
+  }
+  if (!config.storage.temporary) {
+    const tempFile = path.join(profile, 'secure', 'config.enc.tmp');
+    fs.mkdirSync(tempFile);
+    try {
+      await changeSelect('scroll-level', '1');
+      await until(() => run("document.getElementById('scroll-level').value === '5'"));
+      assert.equal((await run("window.mtAigis.invoke('browser:state')")).scrollLevel, 5);
+    } finally {
+      fs.rmdirSync(tempFile);
+    }
+  }
+  await changeSelect('scroll-level', '2');
+  await until(async () => (await run("window.mtAigis.invoke('browser:state')")).scrollLevel === 2);
+
+  const debuggerSession = window.webContents.debugger;
+  debuggerSession.attach();
+  try {
+    await debuggerSession.sendCommand('Emulation.setEmulatedMedia', {
+      features: [{ name: 'prefers-reduced-motion', value: 'reduce' }],
+    });
+    await run("document.querySelector('.tab[data-page=settings]').click()");
+    assert.equal(await run("document.getElementById('dark-fullscreen-toggle').checked"), true);
+    assert.equal(await run("getComputedStyle(document.getElementById('page-settings')).animationName"), 'none');
+    assert.equal(await run("getComputedStyle(document.getElementById('sidebar')).transitionDuration"), '0s');
+  } finally {
+    debuggerSession.detach();
+  }
 
   for (const theme of ['dark', 'light', 'system']) {
     await changeSelect('color-mode-select', theme);

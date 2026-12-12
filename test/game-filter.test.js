@@ -60,7 +60,7 @@ function native(entryUrl = DEFAULT_URL) {
     clickerFrames: new Map(), clickerWarningAbort: null,
     stopGameClicker() {}, syncGameClicker() {}, installGameClicker() {},
     containerFocusSource: containerSource, scrollSource: 'fixture-scroll-source',
-    getScrollLevel() { return 5; }, debugLog() {}, startAnonymousUsage() { assert.fail(); },
+    getScrollLevel() { return 5; }, debugLog() {}, sendToRenderer() {}, startAnonymousUsage() { assert.fail(); },
     isGameUrl: isAdaptedPage,
     applyGamePresentation() { presentations.push(context.gameContentSize); return Promise.resolve(); },
   });

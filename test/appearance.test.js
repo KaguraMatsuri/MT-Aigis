@@ -15,14 +15,16 @@ function section(start, end) {
   return source.slice(startIndex, endIndex);
 }
 
-function harness() {
-  let fullscreen = false, healthy = true, writeFailure = false;
+function harness(platform = 'darwin') {
+  let fullscreen = false, maximized = false, healthy = true, writeFailure = false;
   const saved = [], handlers = new Map();
   const mainWindow = Object.assign(new EventEmitter(), {
     isDestroyed: () => false,
     isFullScreen: () => fullscreen,
+    isMaximized: () => maximized,
   });
   const context = vm.createContext({
+    IS_MAC: platform === 'darwin',
     currentConfig: defaultConfig(),
     nativeTheme: { themeSource: 'system' },
     mainWindow,
@@ -49,11 +51,31 @@ function harness() {
     saved,
     change(settings, trusted = true) { return handlers.get('appearance:set')({ trusted }, settings); },
     fullscreen(value) { fullscreen = value; mainWindow.emit(value ? 'enter-full-screen' : 'leave-full-screen'); },
+    maximize(value) { maximized = value; mainWindow.emit(value ? 'maximize' : 'unmaximize'); },
     resize(value) { fullscreen = value; mainWindow.emit('resize'); },
     unhealthy() { healthy = false; },
     writeFailure() { writeFailure = true; },
   };
 }
+
+test('maximized desktop windows respect the same switch without overwriting the saved theme', () => {
+  for (const platform of ['win32', 'linux', 'darwin']) {
+    const h = harness(platform), theme = h.context.nativeTheme;
+    h.change({ themeSource: 'light' });
+    h.maximize(true);
+    assert.equal(theme.themeSource, platform === 'darwin' ? 'light' : 'dark');
+    h.change({ darkFullscreen: false });
+    assert.equal(theme.themeSource, 'light');
+    h.change({ darkFullscreen: true });
+    h.fullscreen(true);
+    assert.equal(theme.themeSource, 'dark');
+    h.fullscreen(false);
+    assert.equal(theme.themeSource, platform === 'darwin' ? 'light' : 'dark');
+    h.maximize(false);
+    assert.equal(theme.themeSource, 'light');
+    assert.equal(h.saved.length, 3);
+  }
+});
 
 test('uses dark in fullscreen by default and restores the saved appearance on exit', () => {
   const h = harness(), c = h.context;
