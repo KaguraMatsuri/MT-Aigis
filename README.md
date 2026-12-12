@@ -48,8 +48,6 @@
 
 ### 安装提示
 
-Windows 请选择与处理器架构一致的安装包. 1.7.0 的 Windows 安装包未签名, 请从发布页手动下载和安装. 32 位兼容版单独保存配置和登录状态, 安装包见对应的预发行版. 32 位应用内更新渠道于 2027 年 1 月 5 日 (UTC) 归档.
-
 - Ubuntu / Debian: `sudo apt install ./MT-Aigis-*-linux-x64.deb`
 - Arch Linux: `sudo pacman -U ./MT-Aigis-*-linux-x64.pkg.tar.zst`
 
@@ -96,8 +94,6 @@ xattr -dr com.apple.quarantine /Applications/MT-Aigis.app
 
 ### 安裝提示
 
-Windows 請選擇與處理器架構相符的安裝套件. 1.7.0 的 Windows 安裝套件未簽署, 請從發行頁面手動下載及安裝. 32 位元相容版獨立儲存設定及登入狀態, 安裝套件見對應的預發行版本. 32 位元應用程式內更新管道於 2027 年 1 月 5 日 (UTC) 封存.
-
 - Ubuntu / Debian: `sudo apt install ./MT-Aigis-*-linux-x64.deb`
 - Arch Linux: `sudo pacman -U ./MT-Aigis-*-linux-x64.pkg.tar.zst`
 
@@ -143,8 +139,6 @@ If you need anything, feel free to reach me through NGA, Tieba, or QQ (128396219
 - [Planned] Pointer sensitivity and a more modern GUI.
 
 ### Installation Note
-
-Choose the installer that matches your Windows processor architecture. The 1.7.0 Windows installers are unsigned and are available for manual download and installation from the release page. The 32-bit release has a separate profile and its installers are available in the corresponding prereleases. The 32-bit in-app update channel is archived on January 5, 2027 UTC.
 
 - Ubuntu / Debian: `sudo apt install ./MT-Aigis-*-linux-x64.deb`
 - Arch Linux: `sudo pacman -U ./MT-Aigis-*-linux-x64.pkg.tar.zst`
