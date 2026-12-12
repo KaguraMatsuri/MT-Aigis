@@ -4,7 +4,7 @@
 
 千年戦争アイギス (Millennium War Aigis) 向けの非公式デスクトップクライアントです.
 
-![MT-Aigis running Millennium War Aigis on macOS](./.github/assets/readme-screenshot.png)
+![MT-Aigis running Millennium War Aigis on macOS](./.github/assets/readme-screenshot-macos.png)
 
 
 [中文](#中文) | [繁體中文](#繁體中文) | [English](#english) | [下载最新版本 / Download](https://github.com/KaguraMatsuri/MT-Aigis/releases/latest)
