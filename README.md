@@ -51,7 +51,7 @@
 - Ubuntu / Debian: `sudo apt install ./MT-Aigis-*-linux-x64.deb`
 - Arch Linux: `sudo pacman -U ./MT-Aigis-*-linux-x64.pkg.tar.zst`
 
-macOS 提示软件已损坏. 请知晓: 本版未经过 Apple 公证. 从本项目发布页下载并核对 SHA-256 校验值后, 可以执行以下命令.
+MacOS 提示软件已损坏, 请使用:
 
 ```bash
 xattr -dr com.apple.quarantine /Applications/MT-Aigis.app
@@ -93,7 +93,7 @@ xattr -dr com.apple.quarantine /Applications/MT-Aigis.app
 - Ubuntu / Debian: `sudo apt install ./MT-Aigis-*-linux-x64.deb`
 - Arch Linux: `sudo pacman -U ./MT-Aigis-*-linux-x64.pkg.tar.zst`
 
-macOS 提示軟體已損毀. 請知悉: 本版本未經 Apple 公證. 從本專案發行頁面下載並核對 SHA-256 校驗值後, 可以執行以下指令.
+MacOS 提示軟體已損毀, 請使用:
 
 ```bash
 xattr -dr com.apple.quarantine /Applications/MT-Aigis.app
@@ -135,7 +135,7 @@ If you need anything, feel free to reach me through NGA, Tieba, or QQ (128396219
 - Ubuntu / Debian: `sudo apt install ./MT-Aigis-*-linux-x64.deb`
 - Arch Linux: `sudo pacman -U ./MT-Aigis-*-linux-x64.pkg.tar.zst`
 
-If macOS reports that the app is damaged, please note that this release has not been notarized by Apple. Download it from the project's release page and verify the SHA-256 checksum before running the command below.
+If macOS reports that the app is damaged, use:
 
 ```bash
 xattr -dr com.apple.quarantine /Applications/MT-Aigis.app
