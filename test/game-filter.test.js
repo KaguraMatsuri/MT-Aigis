@@ -77,7 +77,7 @@ function native(entryUrl = DEFAULT_URL) {
   });
   vm.runInContext([
     section('function isGameContentFrame(', 'function createWindow('),
-    section('function resetGameContent(', 'function installAllGameFrameAdapters('),
+    section('function resetGameContent(', 'function applyGamePresentation('),
   ].join('\n'), context);
   const focusAllGameContainers = context.focusAllGameContainers;
   context.focusAllGameContainers = () => {
@@ -214,8 +214,8 @@ test('caches geometry from the playable frame and only refreshes presentation wh
 test('waits inside the existing frame call before caching the initialized game size, and rejects abort geometry', async () => {
   for (const abort of [false, true]) {
     const n = native(), style = { setProperty() {}, getPropertyValue() { return ''; } };
-    let width = 300, height = 150;
-    const canvas = { tagName: 'CANVAS', isConnected: true, style, getBoundingClientRect() { return { width, height }; } };
+    let width = 300, height = 150, reads = 0;
+    const canvas = { tagName: 'CANVAS', isConnected: true, style, getBoundingClientRect() { reads++; return { width, height }; } };
     const listeners = new Map();
     const context = vm.createContext({
       Module: { canvas, postRun: [] },
@@ -233,6 +233,7 @@ test('waits inside the existing frame call before caching the initialized game s
     await new Promise(setImmediate);
     assert.equal(n.context.gameContentSize, null);
     assert.equal(calls.length, 1);
+    assert.equal(reads, 0);
     if (abort) context.Module.onAbort();
     else {
       width = 960; height = 640;
@@ -242,7 +243,85 @@ test('waits inside the existing frame call before caching the initialized game s
     await pending;
     const size = JSON.parse(JSON.stringify(n.context.gameContentSize));
     assert.deepEqual(size, abort ? null : { width: 960, height: 640 });
+    assert.equal(reads, abort ? 0 : 1);
     assert.equal(calls.length, 1);
+  }
+});
+
+function scrollSettings() {
+  const n = native(), handlers = new Map();
+  Object.assign(n.context, {
+    ipcMain: { handle(name, handler) { handlers.set(name, handler); } },
+    isWindowControlSender: () => true,
+    store: { getStatus: () => ({ healthy: true }), save() {} },
+    getScrollLevel: () => n.context.currentConfig.view.scrollLevel || 5,
+    normalizeScrollLevel: level => level,
+    normalizeScrollMode: mode => mode,
+  });
+  vm.runInContext([
+    section('function setScrollLevel(', 'async function fetchThroughGameSession('),
+    section("ipcMain.handle('scroll:set-level'", "ipcMain.handle('language:set'"),
+  ].join('\n'), n.context);
+  return { ...n, set: (key, value) => handlers.get('scroll:set-' + key)({}, value) };
+}
+
+test('sends committed scroll settings only to supported frames and leaves game initialization alone', async () => {
+  const n = scrollSettings();
+  const calls = [], applied = [];
+  const adapter = { setMode(mode) { this.mode = mode; }, setLevel(level) { applied.push([this.mode, level]); } };
+  function frame(url) {
+    return { url, async executeJavaScript(code) {
+      calls.push(url);
+      return vm.runInNewContext(code, { window: { __MT_AIGIS_SCROLL__: adapter } });
+    } };
+  }
+  const wrapper = frame('https://osapi.dmm.com/gadgets/ifr');
+  const game = frame('https://drc1bk94f7rq8.cloudfront.net/00/html/aigis_all.html');
+  const login = frame('https://accounts.dmm.com/login');
+  n.mainFrame.framesInSubtree = [wrapper, game, login];
+  for (const mode of ['adjusted', 'system']) {
+    n.set('mode', mode);
+    for (let level = 1; level <= 5; level++) {
+      n.set('level', level);
+      assert.deepEqual(applied.slice(-2), [[mode, level], [mode, level]]);
+    }
+  }
+  await new Promise(setImmediate);
+  assert.equal(calls.length, 24);
+  assert.equal(applied.length, calls.length);
+  assert.ok(!calls.includes(login.url));
+  assert.equal(n.context.gameContentSize, null);
+  n.context.store.save = () => { throw new Error('write failed'); };
+  assert.throws(() => n.set('level', 1), /write failed/);
+  assert.equal(calls.length, 24);
+});
+
+test('recovers a missing scroll adapter with the latest settings only in the original live frame', async () => {
+  for (const action of ['same', 'closed', 'navigated', 'reset', 'replaced']) {
+    const n = scrollSettings(), calls = [];
+    let resolve;
+    const frame = {
+      url: 'https://drc1bk94f7rq8.cloudfront.net/00/html/aigis_all.html',
+      isDestroyed: () => action === 'closed',
+      async executeJavaScript(code) {
+        calls.push(code);
+        if (calls.length === 1) return new Promise(done => { resolve = done; });
+        return null;
+      },
+    };
+    n.mainFrame.framesInSubtree = [frame];
+    n.set('level', 1);
+    if (action === 'navigated') frame.url = 'https://accounts.dmm.com/login';
+    if (action === 'reset') n.context.resetGameContent();
+    if (action === 'replaced') n.context.gameView = {};
+    n.context.currentConfig.view.scrollLevel = 4;
+    resolve(false);
+    await new Promise(setImmediate);
+    assert.equal(calls.length, action === 'same' ? 2 : 1, action);
+    if (action === 'same') {
+      assert.match(calls[1], /fixture-scroll-source/);
+      assert.match(calls[1], /adapter\.setLevel\(4\)/);
+    }
   }
 });
 

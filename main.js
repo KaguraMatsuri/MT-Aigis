@@ -2434,7 +2434,7 @@ function setScrollLevel(value) {
   const updated = { ...currentConfig, view: { ...currentConfig.view, scrollLevel: level } };
   store.save(updated);
   currentConfig = updated;
-  installAllGameFrameAdapters();
+  forEachGameFrame(updateFrameScroll);
   return level;
 }
 
@@ -2898,7 +2898,7 @@ function sendToRenderer(channel, payload) {
 function runPageAdapters() {
   if (gameView && isGameUrl(gameView.webContents.getURL())) {
     injectGameFocus();
-    installAllGameFrameAdapters();
+    forEachGameFrame(installGameFrameAdapter);
   }
 }
 
@@ -2982,6 +2982,31 @@ function focusGameContainer(frame) {
     });
 }
 
+function scrollSettingsScript() {
+  return `adapter.setMode(${JSON.stringify(currentConfig.view.scrollMode)}); adapter.setLevel(${getScrollLevel()});`;
+}
+
+async function updateFrameScroll(frame) {
+  const view = gameView, epoch = gameContentEpoch;
+  try {
+    const url = frame.url;
+    if (!isGameContentFrame(url)) return;
+    const applied = await frame.executeJavaScript(`(() => {
+      const adapter = window.__MT_AIGIS_SCROLL__;
+      if (!adapter) return false;
+      ${scrollSettingsScript()}
+      return true;
+    })()`);
+    // A newly loaded document may not have its adapter yet.
+    if (applied === false && gameView === view && gameContentEpoch === epoch &&
+        !view.webContents.isDestroyed() && !frame.isDestroyed() && frame.url === url) {
+      await installGameFrameAdapter(frame);
+    }
+  } catch (error) {
+    debugLog('game-frame-adapter-error', { error: error?.message || String(error) });
+  }
+}
+
 function installGameFrameAdapter(frame) {
   const containerTask = focusGameContainer(frame);
   if (!frame || !isGameContentFrame(frame.url)) return containerTask;
@@ -2994,11 +3019,9 @@ function installGameFrameAdapter(frame) {
       const installed = ${scrollSource}
       const adapter = window.__MT_AIGIS_SCROLL__;
       if (!adapter) return null;
-      adapter.setMode(${JSON.stringify(currentConfig.view.scrollMode)});
-      adapter.setLevel(${getScrollLevel()});
+      ${scrollSettingsScript()}
       const ready = await adapter.whenReady();
-      const result = { ...adapter.status(), fresh: installed?.fresh };
-      return ready ? result : { ...result, gameSize: null };
+      return { ...adapter.status(ready), fresh: installed?.fresh };
     })()`).then((result) => {
       if (result?.fresh) debugLog('game-frame-adapter', result);
       return result;
@@ -3042,13 +3065,11 @@ function focusAllGameContainers() {
   }
 }
 
-function installAllGameFrameAdapters() {
+function forEachGameFrame(visit) {
   if ((!scrollSource && !containerFocusSource) || !gameView || gameView.webContents.isDestroyed()) return;
   try {
     const root = gameView.webContents.mainFrame;
-    for (const frame of [root, ...root.framesInSubtree]) {
-      installGameFrameAdapter(frame);
-    }
+    for (const frame of new Set([root, ...root.framesInSubtree])) visit(frame);
   } catch (_) {}
 }
 
@@ -3536,7 +3557,7 @@ ipcMain.handle('scroll:set-mode', (event, mode) => {
   const updated = { ...currentConfig, view: { ...currentConfig.view, scrollMode: mode } };
   store.save(updated);
   currentConfig = updated;
-  installAllGameFrameAdapters();
+  forEachGameFrame(updateFrameScroll);
   return { mode };
 });
 

@@ -5,7 +5,7 @@
     if (typeof window.__MT_AIGIS_SCROLL__.applyBaseline === 'function') {
       window.__MT_AIGIS_SCROLL__.applyBaseline();
     }
-    return { ...window.__MT_AIGIS_SCROLL__.status(), fresh: false };
+    return Object.assign(window.__MT_AIGIS_SCROLL__.status(), { fresh: false });
   }
 
   const IDLE_RESET = 180;
@@ -255,7 +255,9 @@
   window.__MT_AIGIS_SCROLL__ = {
     applyBaseline: applyFrameBaseline,
     whenReady,
-    status() {
+    status(ready = true) {
+      // Installing and adjusting the adapter only consume metadata. Measure
+      // geometry when the caller actually reads the final layout after postRun.
       return {
         installed: true,
         href: location.href,
@@ -264,8 +266,8 @@
         level,
         mode,
         interval: PROFILES[level].interval,
-        layout: frameLayout(),
-        gameSize: gameCanvasSize(),
+        get layout() { return frameLayout(); },
+        get gameSize() { return ready ? gameCanvasSize() : null; },
       };
     },
     setLevel(value) {
@@ -291,5 +293,5 @@
       return mode;
     },
   };
-  return { ...window.__MT_AIGIS_SCROLL__.status(), fresh: true };
+  return Object.assign(window.__MT_AIGIS_SCROLL__.status(), { fresh: true });
 })();

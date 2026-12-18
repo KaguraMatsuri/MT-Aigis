@@ -511,6 +511,30 @@ test('system scrolling has no input listeners and switching modes discards an ad
   assert.equal(h.forwarded.length, 2);
 });
 
+test('all scroll setting transitions preserve a single listener per event and defer canvas measurement', () => {
+  const h = createHarness({ withAigisSurface: true, moduleCanvas: true });
+  h.run();
+  const adapter = h.window.__MT_AIGIS_SCROLL__;
+  const modes = ['adjusted', 'system'];
+  const settings = modes.flatMap(mode => [1, 2, 3, 4, 5].map(level => ({ mode, level })));
+  for (const from of settings) {
+    for (const to of settings) {
+      for (const { mode, level } of [from, to]) {
+        adapter.setMode(mode);
+        const state = adapter.setLevel(level);
+        assert.equal(state.mode, mode);
+        assert.equal(state.level, level);
+        for (const event of ['wheel', 'mousewheel']) {
+          assert.equal(h.listenerCount(event), mode === 'adjusted' ? 1 : 0);
+        }
+      }
+    }
+  }
+  assert.equal(h.geometryReads, 0);
+  assert.equal(adapter.status().gameSize.width, 960);
+  assert.equal(h.geometryReads, 1);
+});
+
 test('cancels pending steps and partial accumulation on profile changes or page exit', () => {
   for (const action of [h => h.window.__MT_AIGIS_SCROLL__.setLevel(5), h => h.pagehide()]) {
     const h = createHarness(); h.run();
