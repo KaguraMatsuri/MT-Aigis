@@ -1825,11 +1825,6 @@
   api.on('browser:loading-surface', updateLoadingSurface);
   api.on('browser:error', function (message) { setRuntime(message || t('loadFailed'), true); });
   api.on('sidebar:state', function (state) { applySidebarState(!!state.collapsed, false); });
-  api.on('window:mini:state', function (state) {
-    if (state) return;
-    refreshBrowserState();
-    refreshCache(false);
-  });
   api.on('native-overlay:closed', function () { currentGameNewsUrl = ''; });
   api.on('telemetry:state', renderTelemetryState);
   api.on('update:state', updateUpdateState);
@@ -1871,26 +1866,40 @@
   }).catch(function (error) { setRuntime(errorText(error), true); });
   api.invoke('update:state').then(updateUpdateState);
   refreshVault();
-  refreshBrowserState();
   refreshNetworkStatus(false);
   refreshGameNews(false);
-  refreshCache(false);
   function isMiniWindowMode() {
     return document.body.classList.contains('mini-window-page');
   }
-  document.addEventListener('visibilitychange', function () {
-    if (document.visibilityState !== 'hidden' && !isMiniWindowMode()) {
-      refreshBrowserState();
-      refreshCache(false);
+
+  var windowVisible = true;
+  var browserTimer = null;
+  var cacheTimer = null;
+  function syncBrowserPolling() {
+    if (!windowVisible || document.visibilityState === 'hidden' || isMiniWindowMode()) {
+      clearInterval(browserTimer);
+      clearInterval(cacheTimer);
+      browserTimer = cacheTimer = null;
+      return;
     }
+    if (browserTimer !== null) return;
+    refreshBrowserState();
+    refreshCache(false);
+    browserTimer = setInterval(function () {
+      if (!sidebarScrolling && !isMiniWindowMode()) refreshBrowserState(true);
+    }, 2000);
+    cacheTimer = setInterval(function () {
+      if (!sidebarScrolling && !isMiniWindowMode()) refreshCache(false, true);
+    }, 15000);
+  }
+  document.addEventListener('visibilitychange', syncBrowserPolling);
+  api.on('window:visibility', function (visible) {
+    windowVisible = visible;
+    syncBrowserPolling();
   });
+  api.on('window:mini:state', syncBrowserPolling);
+  syncBrowserPolling();
   setTimeout(function () { Object.keys(pingFields).forEach(runPing); }, 700);
-  setInterval(function () {
-    if (!sidebarScrolling && !isMiniWindowMode()) refreshBrowserState(true);
-  }, 2000);
-  setInterval(function () {
-    if (!sidebarScrolling && !isMiniWindowMode()) refreshCache(false, true);
-  }, 15000);
   setInterval(function () {
     if (!isMiniWindowMode()) refreshGameNews(false);
   }, 30 * 60 * 1000);

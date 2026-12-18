@@ -354,11 +354,22 @@ test('refreshes cache when returning to the game tab and suppresses a result aft
   assert.equal(h.node('cache-disk').writes, writes);
 });
 
-test('refreshes visible controls and cache on reveal only in the regular layout', async () => {
-  const h = uiHarness(); let onVisibility;
-  h.document.addEventListener = (_event, callback) => { onVisibility = callback; };
+function pollingHarness() {
+  const h = uiHarness(), events = new Map(), timers = new Map();
+  let next = 0;
+  h.context.api.on = (event, callback) => events.set(event, callback);
+  h.document.addEventListener = (event, callback) => events.set(event, callback);
+  h.context.setInterval = (callback, ms) => { timers.set(++next, { callback, ms }); return next; };
+  h.context.clearInterval = id => timers.delete(id);
   vm.runInContext(section(sidebar, '  function isMiniWindowMode(',
     '  setTimeout(function () { Object.keys(pingFields)'), h.context);
+  h.calls.length = 0;
+  return { ...h, timers, emit: (event, payload) => events.get(event)(payload) };
+}
+
+test('refreshes visible controls and cache on reveal only in the regular layout', async () => {
+  const h = pollingHarness();
+  const onVisibility = () => h.emit('visibilitychange');
   h.document.visibilityState = 'hidden'; onVisibility();
   assert.equal(h.calls.length, 0);
   h.document.visibilityState = 'visible';
@@ -368,6 +379,50 @@ test('refreshes visible controls and cache on reveal only in the regular layout'
   h.document.body.classList.toggle('mini-window-page', false);
   onVisibility(); await turn();
   assert.deepEqual(h.calls, ['browser:state', 'cache:stats']);
+});
+
+test('native hide and minimize stop sidebar polling even if the page reports visible', async () => {
+  const h = pollingHarness();
+  const window = new EventEmitter();
+  let visible = false, minimized = false;
+  window.isVisible = () => visible;
+  window.isMinimized = () => minimized;
+  window.isDestroyed = () => false;
+  window.webContents = Object.assign(new EventEmitter(), { isDestroyed: () => false, send: h.emit });
+  vm.runInContext(section(main, 'function trackWindowVisibility(', 'function createWindow('), h.context);
+  h.context.trackWindowVisibility(window);
+  window.webContents.emit('did-finish-load');
+  assert.equal(h.timers.size, 0);
+  visible = true;
+  window.emit('show');
+  window.emit('restore');
+  h.emit('visibilitychange');
+  assert.deepEqual(h.calls.splice(0), ['browser:state', 'cache:stats']);
+  assert.deepEqual([...h.timers.values()].map(t => t.ms), [2000, 15000]);
+  for (let i = 1; i <= 60; i++) {
+    for (const timer of h.timers.values()) if ((i * 1000) % timer.ms === 0) timer.callback();
+  }
+  await turn();
+  assert.equal(h.calls.filter(key => key === 'browser:state').length, 30);
+  assert.equal(h.calls.filter(key => key === 'cache:stats').length, 4);
+  h.calls.length = 0;
+  minimized = true; window.emit('minimize');
+  assert.equal(h.timers.size, 0);
+  h.document.visibilityState = 'hidden'; h.emit('visibilitychange');
+  minimized = false; window.emit('restore');
+  assert.equal(h.timers.size, 0);
+  h.document.visibilityState = 'visible'; h.emit('visibilitychange');
+  assert.deepEqual(h.calls.splice(0), ['browser:state', 'cache:stats']);
+  visible = false; window.emit('hide');
+  h.emit('visibilitychange');
+  assert.equal(h.timers.size, 0);
+  h.document.body.classList.toggle('mini-window-page', true);
+  visible = true; window.emit('show');
+  assert.equal(h.timers.size, 0);
+  h.document.body.classList.toggle('mini-window-page', false);
+  h.emit('window:mini:state', null);
+  assert.deepEqual(h.calls, ['browser:state', 'cache:stats']);
+  assert.equal(h.timers.size, 2);
 });
 
 test('coalesces repeated UI probe clicks before IPC and allows retries after rejection', async () => {

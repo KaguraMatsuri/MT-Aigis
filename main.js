@@ -1233,6 +1233,16 @@ function updateDesktopWindowMinimum() {
   if (width !== minWidth || height !== minHeight) mainWindow.setMinimumSize(minWidth, minHeight);
 }
 
+function trackWindowVisibility(window) {
+  // The game runs unthrottled, so the page may still report "visible" when hidden.
+  function sync() {
+    if (window.isDestroyed() || window.webContents.isDestroyed()) return;
+    window.webContents.send('window:visibility', window.isVisible() && !window.isMinimized());
+  }
+  for (const event of ['hide', 'minimize', 'show', 'restore']) window.on(event, sync);
+  window.webContents.on('did-finish-load', sync);
+}
+
 function createWindow() {
   if (mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.show();
@@ -1266,6 +1276,7 @@ function createWindow() {
   });
   if (DESKTOP.alwaysOnTop) mainWindow.setAlwaysOnTop(!!currentConfig.view.alwaysOnTop);
 
+  trackWindowVisibility(mainWindow);
   mainWindow.loadFile(path.join(__dirname, 'ui', 'index.html'));
   mainWindow.once('ready-to-show', () => {
     updateLayout(false);
