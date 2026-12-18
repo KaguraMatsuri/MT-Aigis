@@ -17,12 +17,17 @@ function section(start, end) {
 }
 
 function container(url = 'https://osapi.dmm.com/gadgets/ifr') {
+  const pending = [], widths = [];
+  let observe, scans = 0;
   function node(id) {
     const attributes = new Map(), styles = new Map();
     return {
       id, children: [], parentElement: null,
       style: {
-        setProperty(key, value) { styles.set(key, value); },
+        setProperty(key, value) {
+          if (id === 'aigis' && key === 'width') widths.push(value);
+          styles.set(key, value);
+        },
         getPropertyValue(key) { return styles.get(key) || ''; },
       },
       hasAttribute(key) { return attributes.has(key); },
@@ -39,11 +44,17 @@ function container(url = 'https://osapi.dmm.com/gadgets/ifr') {
   wrapper.parentElement = body; footer.parentElement = body; body.children = [wrapper, footer];
   header.parentElement = wrapper; frame.parentElement = wrapper; wrapper.children = [header, frame];
   const context = vm.createContext({
-    window: {}, location: { href: url }, URL,
-    document: { documentElement: html, body, querySelectorAll() { return [frame]; }, addEventListener() {} },
-    MutationObserver: class { observe() {} }, requestAnimationFrame() {},
+    window: {}, location: { href: url }, URL, Node: { ELEMENT_NODE: 1 },
+    document: { documentElement: html, body, querySelectorAll() { scans++; return [frame]; }, addEventListener() {} },
+    MutationObserver: class { constructor(callback) { observe = callback; } observe() {} },
+    requestAnimationFrame(callback) { pending.push(callback); },
   });
-  return { context, html, body, wrapper, header, footer, frame, gameNodes: [canvas, dialog, audio, communication] };
+  return {
+    context, html, body, wrapper, header, footer, frame, widths, gameNodes: [canvas, dialog, audio, communication],
+    get scans() { return scans; },
+    mutate(records) { observe(records); },
+    flush() { for (const callback of pending.splice(0)) callback(); },
+  };
 }
 
 function native(entryUrl = DEFAULT_URL) {
@@ -98,6 +109,7 @@ test('filters only DOM outside the game iframe and configures its viewport using
   assert.equal(result.focused, true);
   assert.equal(result.fresh, true);
   assert.equal(f.calls.length, 1);
+  assert.deepEqual(c.widths, ['1280px']);
   assert.equal(c.frame.style.getPropertyValue('width'), '1280px');
   assert.equal(c.frame.style.getPropertyValue('height'), '720px');
   assert.equal(c.body.style.getPropertyValue('width'), '1280px');
@@ -107,8 +119,33 @@ test('filters only DOM outside the game iframe and configures its viewport using
   for (const node of c.gameNodes) assert.equal(node.style.getPropertyValue('display'), '');
   n.context.resetGameContent();
   await n.context.focusGameContainer(f);
+  assert.deepEqual(c.widths, ['1280px', '960px']);
   assert.equal(c.frame.style.getPropertyValue('width'), '960px');
   assert.equal(c.frame.style.getPropertyValue('height'), '640px');
+});
+
+test('ignores text-only changes and coalesces element changes without losing the current game size', async () => {
+  const c = container(), n = native();
+  n.context.gameContentSize = { width: 1100, height: 800 };
+  await n.context.focusGameContainer(n.frame(null, { url: c.context.location.href, container: c }));
+  const text = { nodeType: 3 }, element = { nodeType: 1 };
+  const message = { addedNodes: [text], removedNodes: [text] };
+  for (let i = 0; i < 12; i++) {
+    c.mutate([message]);
+    c.flush();
+  }
+  assert.equal(c.scans, 1);
+  c.header.style.setProperty('display', 'block');
+  c.mutate([message, { addedNodes: [text, element], removedNodes: [] }]);
+  c.mutate([{ addedNodes: [element], removedNodes: [] }]);
+  assert.equal(c.scans, 1);
+  c.flush();
+  assert.equal(c.scans, 2);
+  assert.equal(c.header.style.getPropertyValue('display'), 'none');
+  c.mutate([{ addedNodes: [], removedNodes: [element] }]);
+  c.flush();
+  assert.equal(c.scans, 3);
+  assert.deepEqual(c.widths, ['1100px', '1100px', '1100px']);
 });
 
 test('filters the new DMM wrapper on load and sizes it from the playable canvas before reveal', async () => {

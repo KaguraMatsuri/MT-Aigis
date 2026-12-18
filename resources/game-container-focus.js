@@ -1,9 +1,8 @@
 (function () {
   'use strict';
 
-  if (window.__MT_AIGIS_CONTAINER_FOCUS__) {
-    return window.__MT_AIGIS_CONTAINER_FOCUS__.apply();
-  }
+  // The caller immediately calls configure with the last measured canvas size.
+  if (window.__MT_AIGIS_CONTAINER_FOCUS__) return { fresh: false };
 
   const ATTR_STYLE = 'data-mt-aigis-container-style';
   let gameWidth = 960;
@@ -86,8 +85,15 @@
     return { installed: true, focused: true };
   }
 
-  function scheduleApply() {
-    if (scheduled) return;
+  function hasElement(nodes) {
+    for (const node of nodes) {
+      if (node.nodeType === Node.ELEMENT_NODE) return true;
+    }
+    return false;
+  }
+
+  function scheduleApply(records) {
+    if (scheduled || !records.some(record => hasElement(record.addedNodes) || hasElement(record.removedNodes))) return;
     scheduled = true;
     requestAnimationFrame(() => {
       scheduled = false;
@@ -117,5 +123,5 @@
       return apply();
     },
   };
-  return { ...apply(), fresh: true };
+  return { fresh: true };
 })();
