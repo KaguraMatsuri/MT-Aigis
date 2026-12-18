@@ -325,6 +325,24 @@ test('suppresses hidden cache queries and DOM writes while keeping titlebar and 
   assert.equal(h.node('cache-disk').textContent, '123'); assert.equal(h.node('page-title').textContent, 'fixture');
 });
 
+test('keeps stable game and cache labels intact and still renders changed values', async () => {
+  const h = uiHarness();
+  for (let i = 0; i < 3; i++) {
+    await h.context.refreshBrowserState(true);
+    await h.context.refreshCache(false, true);
+  }
+  for (const id of ['page-title', 'page-url', 'zoom-value', 'cache-disk', 'mute-label']) {
+    assert.equal(h.node(id).writes, 1, id);
+  }
+  h.context.api.invoke = async () => ({ title: 'changed', zoomFactor: 1.1, diskBytes: 456 });
+  await h.context.refreshBrowserState(true);
+  await h.context.refreshCache(false, true);
+  assert.equal(h.node('page-title').textContent, 'changed');
+  assert.equal(h.node('zoom-value').textContent, '110%');
+  assert.equal(h.node('cache-disk').textContent, '456');
+  assert.equal(h.node('mute-label').textContent, 'unmuted');
+});
+
 test('refreshes cache when returning to the game tab and suppresses a result after hiding', async () => {
   const h = uiHarness(); h.context.showPage('settings');
   await h.context.refreshCache(false); assert.equal(h.calls.length, 0);

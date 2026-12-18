@@ -797,16 +797,19 @@
   }
 
   function syncMuteState(isMuted) {
-    byId('btn-mute').classList.toggle('muted', isMuted);
-    byId('btn-mute').title = isMuted ? t('muted') : t('unmuted');
-    byId('btn-mute').setAttribute('aria-label', isMuted ? t('muted') : t('unmuted'));
+    var button = byId('btn-mute');
+    button.classList.toggle('muted', isMuted);
     var label = isMuted ? t('muted') : t('unmuted');
-    if (byId('mute-label').textContent !== label) byId('mute-label').textContent = label;
+    if (button.title !== label) button.title = label;
+    if (button.ariaLabel !== label) button.setAttribute('aria-label', label);
+    updateText('mute-label', label);
   }
 
   function applyCustomUrlState(state) {
     if (!state || customUrlEditing) return;
-    byId('custom-url').value = state.homeUrl || 'https://play.games.dmm.com/game/aigisc';
+    var input = byId('custom-url');
+    var url = state.homeUrl || 'https://play.games.dmm.com/game/aigisc';
+    if (input.value !== url) input.value = url;
   }
 
   function renderAudioState(state) {
@@ -853,23 +856,22 @@
     return api.invoke('browser:state').then(function (browser) {
       if (deferWhileScrolling && sidebarScrolling) return null;
       if (isGamePageVisible()) {
-        byId('page-title').textContent = browser.title || 'MT-Aigis';
-        byId('page-url').textContent = browser.url || 'https://play.games.dmm.com/game/aigisc';
-        byId('zoom-value').textContent = Math.round((browser.zoomFactor || 1) * 100) + '%';
+        updateText('page-title', browser.title || 'MT-Aigis');
+        updateText('page-url', browser.url || 'https://play.games.dmm.com/game/aigisc');
+        updateText('zoom-value', Math.round((browser.zoomFactor || 1) * 100) + '%');
         if (!scrollLevelRequest && !byId('scroll-level').matches(':active')) {
           updateScrollControl(browser.scrollLevel || 5);
         }
         if (!scrollModePending) updateScrollMode(browser.scrollMode);
       }
-      var status = browser.loading ? t('loading') : t('gameSession');
-      if (byId('top-status').textContent !== status) byId('top-status').textContent = status;
+      updateText('top-status', browser.loading ? t('loading') : t('gameSession'));
       updateLoadingSurface(browser.loadingSurface);
-      byId('btn-mini-window').disabled = !browser.canOpenMiniWindow;
+      updateDisabled(byId('btn-mini-window'), !browser.canOpenMiniWindow);
       applyCustomUrlState(browser);
       syncMuteState(!!browser.audioMuted);
       if (isGamePageVisible() && !browser.loading) {
-        byId('btn-reload').classList.remove('loading');
-        byId('btn-reload').disabled = false;
+        byId('btn-reload').classList.toggle('loading', false);
+        updateDisabled(byId('btn-reload'), false);
       }
     }).catch(function (error) {
       if (deferWhileScrolling && sidebarScrolling) return null;
@@ -1150,20 +1152,31 @@
 
   function updateScrollControl(level) {
     var normalized = Math.min(5, Math.max(1, Number(level) || 5));
-    byId('scroll-level').value = String(normalized);
-    byId('scroll-level-label').textContent = scrollLabels[currentLanguage][normalized - 1];
+    var slider = byId('scroll-level');
+    if (slider.value !== String(normalized)) slider.value = String(normalized);
+    updateText('scroll-level-label', scrollLabels[currentLanguage][normalized - 1]);
   }
 
   function updateScrollMode(mode) {
     if (!mode) return;
     var toggle = byId('scroll-mode');
-    toggle.checked = mode === 'adjusted';
-    byId('scroll-level').disabled = toggle.disabled || !toggle.checked;
+    var adjusted = mode === 'adjusted';
+    if (toggle.checked !== adjusted) toggle.checked = adjusted;
+    updateDisabled(byId('scroll-level'), toggle.disabled || !adjusted);
   }
 
   function renderCache(stats) {
     stats = stats || {};
-    byId('cache-disk').textContent = formatBytes(stats.diskBytes || stats.httpBytes || 0);
+    updateText('cache-disk', formatBytes(stats.diskBytes || stats.httpBytes || 0));
+  }
+
+  function updateText(id, value) {
+    var element = byId(id);
+    if (element.textContent !== value) element.textContent = value;
+  }
+
+  function updateDisabled(control, disabled) {
+    if (control.disabled !== disabled) control.disabled = disabled;
   }
 
   function isGamePageVisible() {
@@ -1377,30 +1390,30 @@
   }
 
   function updateTotpProgress() {
+    var bar = byId('totp-progress');
     var currentCode = (byId('secret-twofa').textContent || '').trim();
-    if (!currentCode || currentCode === '-') {
-      byId('totp-progress').style.width = '0%';
-      byId('totp-progress').parentElement.classList.add('hidden');
-      return;
-    }
-    byId('totp-progress').parentElement.classList.remove('hidden');
-    var remaining = 30 - (Math.floor(Date.now() / 1000) % 30);
-    byId('totp-progress').style.width = Math.round((remaining / 30) * 100) + '%';
+    var hidden = !currentCode || currentCode === '-';
+    bar.parentElement.classList.toggle('hidden', hidden);
+    var remaining = hidden ? 0 : 30 - (Math.floor(Date.now() / 1000) % 30);
+    var width = Math.round((remaining / 30) * 100) + '%';
+    if (bar.style.width !== width) bar.style.width = width;
   }
 
   function renderVault(state) {
     vaultState = state;
     var unavailable = state.available === false;
-    byId('btn-vault-edit').disabled = unavailable || !byId('vault-edit').classList.contains('hidden');
-    byId('vault-view').querySelectorAll('button').forEach(function (button) { button.disabled = unavailable; });
+    updateDisabled(byId('btn-vault-edit'), unavailable || !byId('vault-edit').classList.contains('hidden'));
+    byId('vault-view').querySelectorAll('button').forEach(function (button) {
+      updateDisabled(button, unavailable);
+    });
     byId('legacy-warning').classList.toggle('hidden', !state.hasLegacyData || state.exists);
-    byId('secret-email').textContent = state.fields.email;
-    byId('secret-password').textContent = state.fields.password;
-    byId('secret-twofa').textContent = state.fields.twofa;
-    byId('vault-status-title').textContent = state.error ? t('readFailed') : unavailable ? t('vaultUnavailable') :
-      !state.exists ? t('vaultMissing') : t('vaultSaved');
-    byId('vault-status-copy').textContent = state.error ? errorText(state.error) : unavailable ? '' :
-      !state.exists ? t('vaultCreate') : t('vaultCopy');
+    updateText('secret-email', state.fields.email);
+    updateText('secret-password', state.fields.password);
+    updateText('secret-twofa', state.fields.twofa);
+    updateText('vault-status-title', state.error ? t('readFailed') : unavailable ? t('vaultUnavailable') :
+      !state.exists ? t('vaultMissing') : t('vaultSaved'));
+    updateText('vault-status-copy', state.error ? errorText(state.error) : unavailable ? '' :
+      !state.exists ? t('vaultCreate') : t('vaultCopy'));
     updateTotpProgress();
   }
 

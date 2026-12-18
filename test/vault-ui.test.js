@@ -48,6 +48,7 @@ function ui(options = {}) {
   });
   vm.runInContext([
     section(sidebar, '  function errorText(', '  function formatBytes('),
+    section(sidebar, '  function updateText(', '  function isGamePageVisible('),
     section(sidebar, '  function applySidebarState(', '  function waitForSidebarTransition('),
     section(sidebar, '  function renderVault(', '  function setVaultEditing('),
   ].join('\n'), context);

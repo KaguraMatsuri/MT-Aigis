@@ -197,6 +197,7 @@ test('switches sidebar text, connection failures and accessible labels without c
     section(sidebarSource, '  function applyLanguage(', '  function showPage('),
     section(sidebarSource, '  function renderNetworkStatus(', '  function refreshNetworkStatus('),
     section(sidebarSource, '  function runPing(', '  function renderCache('),
+    section(sidebarSource, '  function updateText(', '  function isGamePageVisible('),
     section(sidebarSource, '  function renderClickerLabels(', '  function renderClickerHold('),
     section(sidebarSource, '  function renderVault(', '  function refreshVault('),
     section(sidebarSource, '  function updateUpdateState(', '  function telemetryStatusKey('),
