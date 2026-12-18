@@ -1643,8 +1643,8 @@ function createGameView() {
     });
   });
   observeAuthCookies(gameSession);
-  gameSession.getCacheSize()
-    .then((bytes) => debugLog('cache-ready', { bytes, path: USER_DATA }))
+  getCacheStats()
+    .then((stats) => debugLog('cache-ready', { bytes: stats.diskBytes, path: USER_DATA }))
     .catch(() => {});
 
   attachNavigationHandlers();

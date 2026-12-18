@@ -33,6 +33,30 @@ function harness(session) {
   return { context, handlers, advance(milliseconds) { now += milliseconds; } };
 }
 
+test('startup and the sidebar share a size query, while manual refresh still reads again', async () => {
+  for (const waitForStartup of [true, false]) {
+    const gate = deferred();
+    let queries = 0;
+    const session = { getCacheSize() { return ++queries === 1 ? gate.promise : Promise.resolve(456); } };
+    const h = harness(session);
+    const logs = [];
+    Object.assign(h.context, {
+      gameSession: session, USER_DATA: '/fixture', observeAuthCookies() {},
+      debugLog(name, data) { logs.push([name, data.bytes]); },
+    });
+    const startup = vm.runInContext(section(main, '  observeAuthCookies(gameSession);', '  attachNavigationHandlers();'), h.context);
+    if (waitForStartup) { gate.resolve(123); await startup; }
+    const sidebar = h.handlers.get('cache:stats')({}, false);
+    assert.equal(queries, 1);
+    gate.resolve(123);
+    await startup;
+    assert.equal((await sidebar).diskBytes, 123);
+    assert.deepEqual(logs, [['cache-ready', 123]]);
+    assert.equal((await h.handlers.get('cache:stats')({}, true)).diskBytes, 456);
+    assert.equal(queries, 2);
+  }
+});
+
 test('shares fifty concurrent queries and retains successful values until expiry', async () => {
   const gate = deferred(); let queries = 0;
   const h = harness({ getCacheSize() { queries++; return gate.promise; } });
