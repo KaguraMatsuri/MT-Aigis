@@ -37,13 +37,17 @@ function clock() {
 
 function game(width = 960, height = 660, options = {}) {
   const time = clock();
-  let layouts = 0, framePresent = true;
+  let layouts = 0, styleWrites = 0, framePresent = true;
   function element(id) {
     const attrs = new Map(), styles = new Map(), listeners = new Map();
     return {
       id, children: [], parentElement: null,
       style: {
-        setProperty(key, value) { if (key === 'transform') layouts++; styles.set(key, value); },
+        setProperty(key, value) {
+          styleWrites++;
+          if (key === 'transform') layouts++;
+          styles.set(key, value);
+        },
         getPropertyValue(key) { return styles.get(key) || ''; },
       },
       hasAttribute(key) { return attrs.has(key); }, getAttribute(key) { return attrs.get(key) || ''; },
@@ -88,6 +92,11 @@ function game(width = 960, height = 660, options = {}) {
     },
     showFrame(value) { framePresent = value; },
     get layouts() { return layouts; },
+    get styleWrites() { return styleWrites; },
+    get offset() {
+      const match = frame.style.getPropertyValue('transform').match(/translate\(([-.\d]+)px, ([-.\d]+)px\)/);
+      return [Number(match[1]), Number(match[2])];
+    },
     get scale() { return Number(frame.style.getPropertyValue('transform').match(/scale\(([^)]+)\)/)?.[1]); },
   };
 }
@@ -268,7 +277,8 @@ test('fits representative viewport sizes without changing the zoom or aspect-rat
 test('centers the screenshot viewport and keeps undersized game content centered on both axes', () => {
   const h = game(612, 520);
   assert.equal(h.api.apply().rect.top, 56);
-  assert.equal(h.frame.style.getPropertyValue('top'), '56px');
+  assert.equal(h.frame.style.getPropertyValue('top'), '0px');
+  assert.deepEqual(h.offset, [0, 56]);
   const smaller = h.api.configure({ contentReady: true, userScale: 0.7 });
   assert.ok(Math.abs(smaller.rect.left + smaller.rect.width / 2 - 306) < 1);
   assert.ok(Math.abs(smaller.rect.top + smaller.rect.height / 2 - 260) < 1);
@@ -298,7 +308,7 @@ test('passes cached canvas dimensions to presentation without reading child fram
   n.setSize(1160, 700); n.context.updateLayout(false); h.time.advance(20);
   assert.equal(h.frame.style.getPropertyValue('width'), '1280px');
   assert.equal(h.scale, 0.625);
-  assert.equal(h.frame.style.getPropertyValue('top'), '75px');
+  assert.deepEqual(h.offset, [0, 75]);
   n.context.mainWindow.close();
   assert.equal(n.context.gameContentSize, null);
   assert.equal(n.context.gameContentEpoch, 1);
@@ -306,30 +316,51 @@ test('passes cached canvas dimensions to presentation without reading child fram
 
 test('updates vertical centering together with sidebar and zoom animations', async () => {
   const h = game(540, 520);
-  assert.equal(h.frame.style.getPropertyValue('top'), '80px');
+  assert.deepEqual(h.offset, [0, 80]);
   h.api.prepareViewportTransition(); h.resize(856, 520);
+  assert.deepEqual(h.offset, [-210, 80]);
   const sidebar = h.api.beginViewportTransition({ width: 856, height: 520, duration: 200 });
-  assert.match(h.frame.style.getPropertyValue('transition'), /top 200ms/);
+  assert.match(h.frame.style.getPropertyValue('transition'), /^transform 200ms/);
   h.time.advance(32);
-  assert.equal(h.frame.style.getPropertyValue('top'), '0px');
+  assert.deepEqual(h.offset, [-52, 0]);
   h.time.advance(300); await sidebar; h.api.endViewportTransition();
+  assert.deepEqual(h.offset, [0, 0]);
+  assert.equal(h.frame.style.getPropertyValue('left'), 'calc(50% - 480px)');
   const zoom = h.api.configure({ contentReady: true, userScale: 0.7, animateScale: true, duration: 180 });
-  assert.match(h.frame.style.getPropertyValue('transition'), /top 180ms/);
+  assert.match(h.frame.style.getPropertyValue('transition'), /^transform 180ms/);
   h.time.advance(16);
-  assert.equal(h.frame.style.getPropertyValue('top'), '78px');
+  assert.deepEqual(h.offset, [0, 78]);
   h.time.advance(300); await zoom;
-  assert.equal(h.frame.style.getPropertyValue('top'), '78px');
+  assert.deepEqual(h.offset, [0, 78]);
+});
+
+test('keeps a single horizontal offset when a theme refresh overlaps a sidebar transition', async () => {
+  const h = game(541, 520);
+  h.api.prepareViewportTransition();
+  h.resize(857, 520);
+  h.api.setTheme({ fill: '#f2f2f7' });
+  const pending = h.api.beginViewportTransition({ width: 857, height: 520, duration: 200 });
+  h.time.advance(32);
+  assert.equal(h.frame.style.getPropertyValue('left'), '0px');
+  assert.deepEqual(h.offset, [-51.5, 0]);
+  h.time.advance(300);
+  await pending;
+  h.api.endViewportTransition();
+  assert.equal(h.frame.style.getPropertyValue('left'), 'calc(50% - 480px)');
+  assert.deepEqual(h.offset, [0, 0]);
 });
 
 test('updates game scaling each frame during continuous native window resizing without per-frame IPC', (t) => {
   const h = game(), n = native(h);
   const before = h.layouts;
+  const writesBefore = h.styleWrites;
   for (let i = 1; i <= 12; i++) {
     n.setSize(1320 - i * 20, 760); n.context.updateLayout(); h.time.advance(16);
     assert.equal(h.scale, (960 - i * 20) / 960);
   }
   assert.equal(n.scripts.length, 0);
   assert.equal(h.layouts - before, 12);
+  assert.equal(h.styleWrites - writesBefore, 12);
   assert.equal(n.bounds.at(-1).width, 720);
   t.diagnostic(`12 resize frames: ${h.layouts - before} scale updates, ${n.scripts.length} presentation IPC calls`);
 });

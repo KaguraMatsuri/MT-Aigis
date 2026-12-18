@@ -157,6 +157,35 @@ async function smoke() {
     assert.equal(await run("document.getElementById('dark-fullscreen-toggle').checked"), true);
     assert.equal(await run("getComputedStyle(document.getElementById('page-settings')).animationName"), 'none');
     assert.equal(await run("getComputedStyle(document.getElementById('sidebar')).transitionDuration"), '0s');
+
+    for (const width of [640, 768, 800]) {
+      await debuggerSession.sendCommand('Emulation.setDeviceMetricsOverride', {
+        width, height: 620, deviceScaleFactor: 1, mobile: false,
+      });
+      await until(() => run(`innerWidth === ${width}`));
+      for (const language of ['zh', 'zh-Hant', 'en', 'ja']) {
+        await changeSelect('language-select', language);
+        const lang = language === 'zh' ? 'zh-CN' : language;
+        await until(() => run(`document.documentElement.lang === ${JSON.stringify(lang)}`));
+        const fits = await run(`document.fonts.ready.then(() => {
+          const rect = id => document.getElementById(id).getBoundingClientRect();
+          const mute = rect('btn-mute'), skip = rect('btn-story-skip'), slider = rect('game-volume');
+          const volume = document.querySelector('.game-actions .volume-control').getBoundingClientRect();
+          const labelsFit = Array.from(document.querySelectorAll('.game-actions button')).every(
+            button => button.scrollHeight <= button.clientHeight && button.scrollWidth <= button.clientWidth
+          );
+          return labelsFit && mute.right <= skip.left && skip.width > 0 && skip.right <= volume.left &&
+            slider.width > 0 && rect('game-volume-value').right <= rect('sidebar').left;
+        })`);
+        assert.equal(fits, true, `${language} ${width}px`);
+      }
+    }
+    await debuggerSession.sendCommand('Emulation.clearDeviceMetricsOverride');
+    for (const enabled of [false, true]) {
+      await run("document.getElementById('clicker-enabled').click()");
+      await until(async () => (await run("window.mtAigis.invoke('config:get')")).clicker.enabled === enabled);
+      assert.equal(await run("document.getElementById('btn-story-skip').getClientRects().length > 0"), enabled);
+    }
   } finally {
     debuggerSession.detach();
   }

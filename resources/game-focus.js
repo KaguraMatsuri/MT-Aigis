@@ -12,6 +12,7 @@
   let themeColor = '#101011';
   let appliedThemeColor = null;
   let gameContentReady = false;
+  let preparedFrame = null;
   let resizeFrame = null;
   let transitionFrame = null;
   let transitionCompletion = null;
@@ -66,23 +67,34 @@
       scale,
       renderedWidth,
       renderedHeight,
-      frameLeft: Math.floor((viewportWidth - gameWidth) / 2),
+      frameLeft: (viewportWidth - gameWidth) / 2,
       left: Math.floor((viewportWidth - renderedWidth) / 2),
       top: Math.max(0, Math.floor((viewportHeight - renderedHeight) / 2)),
     };
   }
 
+  function currentLayout() {
+    return viewportLayout(
+      window.innerWidth || document.documentElement.clientWidth,
+      window.innerHeight || document.documentElement.clientHeight
+    );
+  }
+
+  function positionFrame(frame, layout) {
+    // Keep offsets in viewport pixels, independent of the game's scale.
+    const offsetX = viewportTransitionActive ? layout.frameLeft : 0;
+    setStyle(frame, 'transform', `translate(${offsetX}px, ${layout.top}px) scale(${layout.scale})`);
+  }
+
   function apply() {
+    preparedFrame = null;
     if (window.top !== window) return { ok: false, reason: 'not-top-frame' };
     const frame = findGameFrame();
     if (!frame) return { ok: false, reason: 'element-not-found' };
 
     isolateFrame(frame);
 
-    const layout = viewportLayout(
-      window.innerWidth || document.documentElement.clientWidth,
-      window.innerHeight || document.documentElement.clientHeight
-    );
+    const layout = currentLayout();
 
     for (const element of [document.documentElement, document.body]) {
       setStyle(element, 'width', '100%');
@@ -133,8 +145,8 @@
     setStyle(frame, 'display', 'block');
     setStyle(frame, 'opacity', '1');
     setStyle(frame, 'position', 'fixed');
-    setStyle(frame, 'left', `calc(50% - ${gameWidth / 2}px)`);
-    setStyle(frame, 'top', `${layout.top}px`);
+    setStyle(frame, 'left', viewportTransitionActive ? '0px' : `calc(50% - ${gameWidth / 2}px)`);
+    setStyle(frame, 'top', '0px');
     setStyle(frame, 'width', `${gameWidth}px`);
     setStyle(frame, 'height', `${gameHeight}px`);
     setStyle(frame, 'min-width', `${gameWidth}px`);
@@ -147,8 +159,9 @@
     setStyle(frame, 'box-shadow', 'none');
     setStyle(frame, 'background', themeColor);
     setStyle(frame, 'transform-origin', 'top center');
-    setStyle(frame, 'transform', `scale(${layout.scale})`);
+    positionFrame(frame, layout);
     setStyle(frame, 'z-index', '2147483647');
+    preparedFrame = frame;
 
     return {
       ok: true,
@@ -163,8 +176,6 @@
   function cancelTransitionFrame(frame, freezeCurrent) {
     if (freezeCurrent && frame && transitionCompletion) {
       const computed = window.getComputedStyle(frame);
-      setStyle(frame, 'left', computed.left);
-      setStyle(frame, 'top', computed.top);
       setStyle(frame, 'transform', computed.transform);
     }
     if (transitionFrame) {
@@ -182,11 +193,7 @@
     return !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
   }
 
-  function waitForFrameTransition(frame, propertyName, duration, result, clearStyle) {
-    if (duration <= 0) {
-      if (clearStyle) setStyle(frame, 'transition', 'none');
-      return Promise.resolve({ ...result, animated: false });
-    }
+  function waitForFrameTransition(frame, duration, result, clearStyle) {
     return new Promise((resolve) => {
       let settled = false;
       let timeout = null;
@@ -200,7 +207,7 @@
         resolve({ ...result, animated: true, cancelled });
       };
       const onTransitionEnd = (event) => {
-        if (event.target === frame && event.propertyName === propertyName) finish(false);
+        if (event.target === frame && event.propertyName === 'transform') finish(false);
       };
       frame.addEventListener('transitionend', onTransitionEnd);
       timeout = setTimeout(() => finish(false), duration + 80);
@@ -211,18 +218,16 @@
   function prepareViewportTransition() {
     const frame = findGameFrame();
     if (!frame) return { ok: false, reason: 'element-not-found' };
-    const layout = viewportLayout(
-      window.innerWidth || document.documentElement.clientWidth,
-      window.innerHeight || document.documentElement.clientHeight
-    );
+    const layout = currentLayout();
     viewportTransitionActive = true;
     cancelTransitionFrame();
     if (resizeFrame) cancelAnimationFrame(resizeFrame);
     resizeFrame = null;
     setStyle(frame, 'transition', 'none');
-    setStyle(frame, 'left', `${layout.frameLeft}px`);
-    setStyle(frame, 'top', `${layout.top}px`);
-    setStyle(frame, 'transform', `scale(${layout.scale})`);
+    // Anchor both ends to the viewport origin while the native view changes width.
+    setStyle(frame, 'left', '0px');
+    setStyle(frame, 'top', '0px');
+    positionFrame(frame, layout);
     return { ok: true, scale: layout.scale, viewport: { width: layout.viewportWidth, height: layout.viewportHeight } };
   }
 
@@ -235,34 +240,19 @@
     const duration = prefersReducedMotion()
       ? 0
       : Math.min(500, Math.max(0, Number(options.duration) || 200));
-    viewportTransitionActive = true;
     cancelTransitionFrame();
     setStyle(frame, 'transform-origin', 'top center');
     if (duration === 0) {
       setStyle(frame, 'transition', 'none');
-      setStyle(frame, 'left', `${layout.frameLeft}px`);
-      setStyle(frame, 'top', `${layout.top}px`);
-      setStyle(frame, 'transform', `scale(${layout.scale})`);
+      positionFrame(frame, layout);
       return Promise.resolve({ ok: true, scale: layout.scale, animated: false });
     }
-    setStyle(
-      frame,
-      'transition',
-      `left ${duration}ms cubic-bezier(0.4, 0, 0.2, 1), top ${duration}ms cubic-bezier(0.4, 0, 0.2, 1), transform ${duration}ms cubic-bezier(0.4, 0, 0.2, 1)`
-    );
-    const completion = waitForFrameTransition(
-      frame,
-      'left',
-      duration,
-      { ok: true, scale: layout.scale },
-      false
-    );
+    setStyle(frame, 'transition', `transform ${duration}ms cubic-bezier(0.4, 0, 0.2, 1)`);
+    const completion = waitForFrameTransition(frame, duration, { ok: true, scale: layout.scale }, false);
     transitionFrame = requestAnimationFrame(() => {
       transitionFrame = requestAnimationFrame(() => {
         transitionFrame = null;
-        setStyle(frame, 'left', `${layout.frameLeft}px`);
-        setStyle(frame, 'top', `${layout.top}px`);
-        setStyle(frame, 'transform', `scale(${layout.scale})`);
+        positionFrame(frame, layout);
       });
     });
     return completion;
@@ -271,33 +261,22 @@
   function animateUserScale(duration) {
     const frame = findGameFrame();
     if (viewportTransitionActive) return endViewportTransition();
-    if (!frame || !gameContentReady) return apply();
-    const layout = viewportLayout(
-      window.innerWidth || document.documentElement.clientWidth,
-      window.innerHeight || document.documentElement.clientHeight
-    );
+    if (!frame || frame !== preparedFrame || !gameContentReady) return apply();
+    const layout = currentLayout();
     const animationDuration = prefersReducedMotion()
       ? 0
       : Math.min(400, Math.max(0, Number(duration) || 180));
     cancelTransitionFrame(frame, true);
     if (animationDuration === 0) {
       setStyle(frame, 'transition', 'none');
-      setStyle(frame, 'top', `${layout.top}px`);
-      setStyle(frame, 'transform', `scale(${layout.scale})`);
+      positionFrame(frame, layout);
       return Promise.resolve({ ok: true, scale: layout.scale, animated: false });
     }
-    setStyle(frame, 'transition', `top ${animationDuration}ms cubic-bezier(0.4, 0, 0.2, 1), transform ${animationDuration}ms cubic-bezier(0.4, 0, 0.2, 1)`);
-    const completion = waitForFrameTransition(
-      frame,
-      'transform',
-      animationDuration,
-      { ok: true, scale: layout.scale },
-      true
-    );
+    setStyle(frame, 'transition', `transform ${animationDuration}ms cubic-bezier(0.4, 0, 0.2, 1)`);
+    const completion = waitForFrameTransition(frame, animationDuration, { ok: true, scale: layout.scale }, true);
     transitionFrame = requestAnimationFrame(() => {
       transitionFrame = null;
-      setStyle(frame, 'top', `${layout.top}px`);
-      setStyle(frame, 'transform', `scale(${layout.scale})`);
+      positionFrame(frame, layout);
     });
     return completion;
   }
@@ -312,6 +291,7 @@
 
   function restore() {
     viewportTransitionActive = false;
+    preparedFrame = null;
     appliedThemeColor = null;
     cancelTransitionFrame();
     if (resizeFrame) cancelAnimationFrame(resizeFrame);
@@ -330,7 +310,13 @@
     if (viewportTransitionActive || resizeFrame) return;
     resizeFrame = requestAnimationFrame(() => {
       resizeFrame = null;
-      if (!viewportTransitionActive) apply();
+      if (viewportTransitionActive) return;
+      const frame = findGameFrame();
+      if (frame && frame === preparedFrame && gameContentReady) {
+        positionFrame(frame, currentLayout());
+      } else {
+        apply();
+      }
     });
   }
 

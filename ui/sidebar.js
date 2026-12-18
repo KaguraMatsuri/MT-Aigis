@@ -769,7 +769,7 @@
         resolve(true);
       };
       var onTransitionEnd = function (event) {
-        if (event.target === sidebar && event.propertyName === 'width') finish();
+        if (event.target === sidebar && event.propertyName === 'transform') finish();
       };
       sidebar.addEventListener('transitionend', onTransitionEnd);
       fallbackTimer = setTimeout(finish, 280);

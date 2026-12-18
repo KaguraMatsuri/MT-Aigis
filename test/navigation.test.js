@@ -80,7 +80,8 @@ test('keeps the sidebar toggle independent and resizes the live game in sync', (
   assert.doesNotMatch(main, /ipcMain\.handle\('sidebar:resize-frame'/);
   assert.match(main, /prepareViewportTransition/);
   assert.match(gameFocus, /beginViewportTransition/);
-  assert.match(gameFocus, /left \$\{duration\}ms cubic-bezier/);
+  assert.match(gameFocus, /viewportTransitionActive \? layout\.frameLeft : 0/);
+  assert.doesNotMatch(gameFocus, /(?:left|top) \$\{\w+\}ms cubic-bezier/);
   assert.match(main, /did-start-navigation[\s\S]*?gameViewLoadingMasked = isGameUrl\(url\)/);
   assert.match(main, /pathname = parsed\.pathname\.toLowerCase\(\)/);
   assert.match(main, /function markGameContentReady\(\)[\s\S]*?Promise\.all\(\[applyGamePresentation\(\), focusAllGameContainers\(\)\]\)\.finally[\s\S]*?gameViewLoadingMasked = false;[\s\S]*?syncGameViewVisibility\(\)/);
@@ -92,12 +93,14 @@ test('keeps the sidebar toggle independent and resizes the live game in sync', (
   assert.match(containerFocus, /host === 'drc1bk94f7rq8\.cloudfront\.net'/);
   assert.match(gameFocus, /configure\(options\)/);
   assert.match(gameFocus, /observer\.disconnect\(\);[\s\S]*?observerActive = false/);
-  assert.match(gameFocus, /left', `calc\(50% - \$\{gameWidth \/ 2\}px\)`/);
+  assert.match(gameFocus, /left', viewportTransitionActive \? '0px' : `calc\(50% - \$\{gameWidth \/ 2\}px\)`/);
   assert.match(gameFocus, /reason: 'game-content-loading'/);
   assert.match(gameFocus, /transform \$\{duration\}ms cubic-bezier\(0\.4, 0, 0\.2, 1\)/);
   assert.match(gameFocus, /animateUserScale/);
-  assert.match(gameFocus, /waitForFrameTransition\(\s*frame,\s*'left'/);
-  assert.match(gameFocus, /waitForFrameTransition\(\s*frame,\s*'transform'[\s\S]*?true\s*\)/);
+  assert.match(gameFocus, /event\.target === frame && event\.propertyName === 'transform'/);
+  assert.match(renderer, /event\.target === sidebar && event\.propertyName === 'transform'/);
+  assert.match(gameFocus, /waitForFrameTransition\(frame, duration, .*false\)/);
+  assert.match(gameFocus, /waitForFrameTransition\(frame, animationDuration, .*true\)/);
   assert.match(gameFocus, /if \(clearStyle\) setStyle\(frame, 'transition', 'none'\)/);
   assert.match(gameFocus, /cancelTransitionFrame\(frame, true\)/);
   assert.match(gameFocus, /getComputedStyle\(frame\)[\s\S]*?computed\.transform/);

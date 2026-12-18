@@ -292,7 +292,7 @@ body.sidebar-collapsed #game-loading-surface {
   overflow: hidden;
   background: var(--sidebar);
   border-left: 1px solid var(--line);
-  transition: width var(--sidebar-transition-duration) var(--sidebar-transition-easing);
+  transition: transform var(--sidebar-transition-duration) var(--sidebar-transition-easing);
 }
 
 #sidebar::before {
@@ -320,8 +320,7 @@ body.sidebar-collapsed #game-loading-surface {
 }
 
 #sidebar.collapsed {
-  width: var(--sidebar-collapsed-width);
-  overflow: hidden;
+  transform: translateX(calc(var(--sidebar-width) - var(--sidebar-collapsed-width)));
   background: var(--window);
   border-left-color: transparent;
 }
@@ -1273,16 +1272,43 @@ select {
 .game-actions {
   position: fixed;
   z-index: 30;
-  left: 18px;
-  right: calc(var(--sidebar-width) + 18px);
+  left: 0;
+  right: var(--sidebar-width);
   bottom: 12px;
   display: flex;
-  gap: 12px;
-  transition: right var(--sidebar-transition-duration) var(--sidebar-transition-easing);
+  padding-inline: clamp(3px, 12vw - 78px, 18px);
+  gap: clamp(4px, 10vw - 78px, 12px);
+}
+
+.game-actions .volume-control {
+  position: relative;
+  right: 0;
+  display: grid;
+  grid-template-columns: auto minmax(28px, 100px) auto;
+  gap: clamp(2px, 5vw - 32px, 8px);
+  white-space: nowrap;
+  flex-shrink: 2;
+  transition: transform var(--sidebar-transition-duration) var(--sidebar-transition-easing);
+}
+
+.game-actions .volume-control input[type="range"] {
+  min-width: 0;
+  width: 100%;
 }
 
 body.sidebar-collapsed .game-actions {
-  right: calc(var(--sidebar-collapsed-width) + 18px);
+  right: var(--sidebar-collapsed-width);
+  /* Let the sidebar clear the buttons before giving the slider more room. */
+  transition: right 0s var(--sidebar-transition-duration);
+}
+
+body.sidebar-collapsed .game-actions .volume-control {
+  /* Compensate for the wider row at the exact end of the slide. */
+  right: calc(var(--sidebar-width) - var(--sidebar-collapsed-width));
+  transform: translateX(calc(var(--sidebar-width) - var(--sidebar-collapsed-width)));
+  transition:
+    transform var(--sidebar-transition-duration) var(--sidebar-transition-easing),
+    right 0s var(--sidebar-transition-duration);
 }
 
 .game-actions [hidden] { display: none; }
@@ -1304,10 +1330,15 @@ body.sidebar-collapsed .game-actions {
 .clicker-cps-control output { color: var(--muted); font-size: 10px; }
 
 #clicker-setting-label,
-#btn-story-skip {
+#btn-story-skip:not([hidden]) {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+}
+
+.game-actions #btn-story-skip {
+  flex-shrink: 0.8;
+  gap: clamp(2px, 4vw - 25px, 6px);
 }
 
 .clicker-keycap {
@@ -1348,9 +1379,9 @@ body.sidebar-collapsed .game-actions {
 }
 
 .mute-toggle {
-  min-width: 116px;
+  min-width: clamp(61px, 30vw - 136px, 116px);
   height: 38px;
-  padding: 0 18px;
+  padding: 0 clamp(4px, 12vw - 90px, 18px);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1365,6 +1396,7 @@ body.sidebar-collapsed .game-actions {
   backdrop-filter: saturate(150%) blur(22px);
   -webkit-backdrop-filter: saturate(150%) blur(22px);
   font-size: 13px;
+  line-height: 1.25;
   font-weight: 700;
   letter-spacing: -0.01em;
   transition: transform 120ms ease, background 160ms ease, border-color 160ms ease;
