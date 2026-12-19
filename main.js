@@ -1236,12 +1236,25 @@ function updateDesktopWindowMinimum() {
 
 function trackWindowVisibility(window) {
   // The game runs unthrottled, so the page may still report "visible" when hidden.
+  let lastVisible;
   function sync() {
     if (window.isDestroyed() || window.webContents.isDestroyed()) return;
-    window.webContents.send('window:visibility', window.isVisible() && !window.isMinimized());
+    const visible = window.isVisible() && !window.isMinimized();
+    if (visible === lastVisible) return;
+    lastVisible = visible;
+    window.webContents.send('window:visibility', visible);
   }
-  for (const event of ['hide', 'minimize', 'show', 'restore']) window.on(event, sync);
-  window.webContents.on('did-finish-load', sync);
+  function onReveal() {
+    sync();
+    // Some window managers signal restore before updating the minimized flag.
+    if (lastVisible === false) setImmediate(sync);
+  }
+  for (const event of ['hide', 'minimize', 'focus']) window.on(event, sync);
+  for (const event of ['show', 'restore']) window.on(event, onReveal);
+  window.webContents.on('did-finish-load', () => {
+    lastVisible = undefined;
+    sync();
+  });
 }
 
 function createWindow() {
@@ -1302,13 +1315,15 @@ function createWindow() {
   mainWindow.on('minimize', () => {
     stopUnitScroll();
     if (miniWindowMode) stopGameClicker();
+    if (sidebarTransitionActive) updateLayout(false);
   });
+  for (const eventName of ['restore', 'show']) {
+    mainWindow.on(eventName, () => updateLayout(false, eventName));
+  }
   for (const eventName of [
     'resized',
     'maximize',
     'unmaximize',
-    'restore',
-    'show',
     'enter-full-screen',
     'leave-full-screen',
   ]) {
@@ -2071,12 +2086,13 @@ function resolveUpdatePrompt(action) {
   return true;
 }
 
-function updateLayout(debounce) {
+function updateLayout(debounce, reason) {
   if (!mainWindow || mainWindow.isDestroyed()) return;
   stopGameClicker();
   if (overlayState) applyOverlayBounds();
   if (!gameView || !gameViewAttached) return;
-  applyGameViewBounds();
+  const reveal = reason === 'restore' || reason === 'show';
+  if (!applyGameViewBounds(undefined, reveal && !sidebarTransitionActive)) return;
   if (sidebarTransitionActive) {
     sidebarTransitionActive = false;
     const transition = sidebarTransition;
@@ -2114,25 +2130,25 @@ function executeSidebarTransition(transition, method, options) {
   }
 }
 
-function applyGameViewBounds(sidebarWidth) {
+function applyGameViewBounds(sidebarWidth, skipUnchanged = false) {
   if (!mainWindow || mainWindow.isDestroyed() || !gameView || gameView.webContents.isDestroyed()) return false;
-  var size = mainWindow.getContentSize();
-  var width = size[0], height = size[1];
-  if (miniWindowMode) {
-    gameView.setBounds({ x: 0, y: TOP_BAR_H, width, height: Math.max(1, height - TOP_BAR_H) });
-    return true;
-  }
-  var sidebarW = Math.round(Number.isFinite(sidebarWidth)
+  const [width, height] = mainWindow.getContentSize();
+  if (width <= 0 || height <= 0) return false;
+  const sidebarW = miniWindowMode ? 0 : Math.round(Number.isFinite(sidebarWidth)
     ? Math.min(SIDEBAR_OPEN_WIDTH, Math.max(SIDEBAR_CLOSED_WIDTH, sidebarWidth))
     : sidebarCollapsed ? SIDEBAR_CLOSED_WIDTH : SIDEBAR_OPEN_WIDTH);
-  var viewWidth = Math.max(1, width - sidebarW);
-  var viewHeight = Math.max(1, height - TOP_BAR_H - BOTTOM_BAR_H);
-  gameView.setBounds({
+  const bounds = {
     x: 0,
     y: TOP_BAR_H,
-    width: viewWidth,
-    height: viewHeight,
-  });
+    width: Math.max(1, width - sidebarW),
+    height: Math.max(1, height - TOP_BAR_H - (miniWindowMode ? 0 : BOTTOM_BAR_H)),
+  };
+  if (skipUnchanged) {
+    const current = gameView.getBounds();
+    if (current.x === bounds.x && current.y === bounds.y &&
+        current.width === bounds.width && current.height === bounds.height) return false;
+  }
+  gameView.setBounds(bounds);
   return true;
 }
 
@@ -3632,6 +3648,11 @@ ipcMain.handle('sidebar:transition-start', async (event, state) => {
   sidebarCollapsed = state === 'collapse';
   const targetSidebarWidth = sidebarCollapsed ? SIDEBAR_CLOSED_WIDTH : SIDEBAR_OPEN_WIDTH;
   sidebarTransitionActive = true;
+  // The minimize event can precede delivery of the last sidebar click.
+  if (window.isMinimized()) {
+    updateLayout(false);
+    return false;
+  }
   if (layoutPresentationTimer) clearTimeout(layoutPresentationTimer);
   layoutPresentationTimer = null;
   let timeout;

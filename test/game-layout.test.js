@@ -123,7 +123,7 @@ test('changes the game backdrop without animating the game frame', () => {
 
 function native(h, options = {}) {
   const handlers = new Map(), bounds = [], scripts = [];
-  let size = [1320, 760], closed, destroyed = false, saves = 0;
+  let size = [1320, 760], closed, minimize, minimized = false, destroyed = false, saves = 0;
   const execute = async code => {
     scripts.push(code);
     if (options.beforeExecute) await options.beforeExecute(code);
@@ -143,9 +143,17 @@ function native(h, options = {}) {
     clickerFrames: new Map(), clickerWarningAbort: null, stopGameClicker() {},
     mainWindow: {
       isDestroyed() { return destroyed; }, getContentSize() { return size; }, webContents: { id: 1 },
-      on(_event, callback) { closed = callback; }, close() { closed(); destroyed = true; },
+      on(event, callback) {
+        if (event === 'closed') closed = callback;
+        if (event === 'minimize') minimize = callback;
+      },
+      isMinimized() { return minimized; },
+      minimize() { minimized = true; minimize(); },
+      restore() { minimized = false; },
+      close() { closed(); destroyed = true; },
     },
     gameView: {
+      getBounds() { return bounds.at(-1) || { x: 0, y: 0, width: 0, height: 0 }; },
       setBounds(value) { bounds.push(value); h.resize(value.width, value.height); },
       webContents: {
         isDestroyed() { return destroyed; }, getURL() { return 'https://play.games.dmm.com/game/aigisc'; }, close() {},
@@ -157,7 +165,7 @@ function native(h, options = {}) {
     getZoomFactor() { return 1; }, gameFillColor() { return '#101011'; }, gameRingColor() { return 'rgba(255,255,255,0.16)'; },
     isGameUrl() { return true; }, debugLog() {}, sendToRenderer() {},
     store: { save() { saves++; if (options.saveError) throw options.saveError; } },
-    stopAnonymousUsageForWindow() {}, resolveTelemetryConsentWaiters() {}, applyPreferredAppearance() {},
+    stopAnonymousUsageForWindow() {}, resolveTelemetryConsentWaiters() {}, applyPreferredAppearance() {}, stopUnitScroll() {},
     ipcMain: { handle(name, callback) { handlers.set(name, callback); } },
   });
   vm.runInContext([
@@ -166,6 +174,7 @@ function native(h, options = {}) {
     section(main, 'function resetGameContent(', 'function markGameContentReady('),
     section(main, "ipcMain.handle('sidebar:transition-start'", "ipcMain.handle('scroll:set-level'"),
     section(main, "ipcMain.handle('sidebar:toggle'", "ipcMain.handle('cache:clear-cookies'"),
+    section(main, "  mainWindow.on('minimize'", "  for (const eventName of ['restore', 'show']"),
     section(main, "  mainWindow.on('closed'", '\n\n  createGameView();'),
   ].join('\n'), context);
   return { context, handlers, bounds, scripts, setSize(w, h) { size = [w, h]; }, get saves() { return saves; } };
@@ -302,6 +311,29 @@ test('fits measured canvas dimensions and removes client drawing around the game
   assert.equal(h.frame.style.getPropertyValue('height'), '640px');
 });
 
+test('restoring an unchanged game keeps the current view and styles, but applies real size changes', () => {
+  for (const mode of ['normal', 'collapsed', 'mini']) {
+    const h = game(), n = native(h, { collapsed: mode === 'collapsed' });
+    if (mode === 'mini') n.context.miniWindowMode = {};
+    n.context.updateLayout(false);
+    h.time.advance(100);
+    const writes = h.styleWrites;
+    n.setSize(0, 0);
+    n.context.updateLayout();
+    n.setSize(1320, 760);
+    for (const reason of ['restore', 'show', 'restore']) n.context.updateLayout(false, reason);
+    h.time.advance(100);
+    assert.equal(n.bounds.length, 1, mode);
+    assert.equal(h.styleWrites, writes, mode);
+    n.setSize(1100, 640);
+    n.context.updateLayout(false, 'restore');
+    h.time.advance(100);
+    assert.equal(n.bounds.length, 2);
+    assert.equal(n.bounds.at(-1).width, 1100 - ({ normal: 360, collapsed: 44, mini: 0 })[mode]);
+    assert.ok(h.styleWrites > writes);
+  }
+});
+
 test('passes cached canvas dimensions to presentation without reading child frames during resize', () => {
   const h = game(), n = native(h, { gameSize: { width: 1280, height: 720 } });
   n.context.mainWindow.webContents.mainFrame = { get framesInSubtree() { assert.fail('resize must not query frame geometry'); } };
@@ -405,6 +437,28 @@ test('keeps ordinary sidebar animations and persists the target only when the to
   assert.equal(n.context.currentConfig.view.sidebarCollapsed, true);
   assert.equal(n.saves, 1);
   assert.equal(h.scale, 660 / 640);
+});
+
+test('minimizing on either side of a sidebar click settles the game before restore', async () => {
+  for (const first of ['click', 'minimize']) {
+    const h = game(960, 660), n = native(h);
+    if (first === 'minimize') n.context.mainWindow.minimize();
+    const pending = n.handlers.get('sidebar:transition-start')({ sender: { id: 1 } }, 'collapse');
+    await new Promise(setImmediate);
+    if (first === 'click') n.context.mainWindow.minimize();
+    assert.equal(n.context.sidebarTransitionActive, false);
+    assert.equal(n.bounds.at(-1).width, 1276);
+    assert.equal(h.scale, 660 / 640);
+    await pending;
+    await n.handlers.get('sidebar:toggle')({}, 'collapse');
+    h.time.advance(460);
+    const writes = h.styleWrites;
+    n.context.mainWindow.restore();
+    n.context.updateLayout(false, 'restore');
+    h.time.advance(320);
+    assert.equal(h.styleWrites, writes);
+    assert.equal(n.saves, 1);
+  }
 });
 
 test('uses the current sidebar target and cancels old animation values when the window changes', async () => {

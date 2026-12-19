@@ -356,6 +356,7 @@ test('refreshes cache when returning to the game tab and suppresses a result aft
 
 function pollingHarness() {
   const h = uiHarness(), events = new Map(), timers = new Map();
+  h.context.sidebarTransitionTask = null;
   let next = 0;
   h.context.api.on = (event, callback) => events.set(event, callback);
   h.document.addEventListener = (event, callback) => events.set(event, callback);
@@ -366,6 +367,34 @@ function pollingHarness() {
   h.calls.length = 0;
   return { ...h, timers, emit: (event, payload) => events.get(event)(payload) };
 }
+
+test('sidebar transitions count hidden time without restarting running or unrelated animations', () => {
+  const h = pollingHarness();
+  const Transition = h.context.CSSTransition = class {
+    constructor(selector, startTime = null) {
+      this.effect = { target: { matches: selectors => selectors.split(', ').includes(selector) } };
+      this.startTime = startTime;
+    }
+  };
+  const pending = ['#sidebar', '.sidebar-content', '.sidebar-toggle-glyph', '.game-actions',
+    '#unit-scroll-buttons', '.volume-control'].map(selector => new Transition(selector));
+  const started = new Transition('#sidebar', 25), unrelated = new Transition('.tab');
+  const other = { startTime: null, effect: pending[0].effect };
+  let reads = 0;
+  h.document.timeline = { currentTime: 100 };
+  h.document.getAnimations = () => { reads++; return [...pending, started, unrelated, other]; };
+  h.emit('window:visibility', false);
+  h.context.sidebarTransitionTask = Promise.resolve();
+  h.emit('window:visibility', true);
+  assert.equal(reads, 0);
+  h.emit('window:visibility', false);
+  assert.equal(reads, 1);
+  assert.ok(pending.every(animation => animation.startTime === 100));
+  assert.equal(started.startTime, 25);
+  assert.equal(unrelated.startTime, null);
+  assert.equal(other.startTime, null);
+  assert.equal(h.timers.size, 0);
+});
 
 test('refreshes visible controls and cache on reveal only in the regular layout', async () => {
   const h = pollingHarness();
@@ -379,6 +408,36 @@ test('refreshes visible controls and cache on reveal only in the regular layout'
   h.document.body.classList.toggle('mini-window-page', false);
   onVisibility(); await turn();
   assert.deepEqual(h.calls, ['browser:state', 'cache:stats']);
+});
+
+test('a delayed native restore or focus resumes the sidebar once without reviving a hidden window', async () => {
+  const h = pollingHarness();
+  h.context.setImmediate = setImmediate;
+  let minimized = true;
+  const window = Object.assign(new EventEmitter(), {
+    isVisible: () => true, isMinimized: () => minimized, isDestroyed: () => false,
+    webContents: Object.assign(new EventEmitter(), { isDestroyed: () => false, send: h.emit }),
+  });
+  vm.runInContext(section(main, 'function trackWindowVisibility(', 'function createWindow('), h.context);
+  h.context.trackWindowVisibility(window);
+  window.webContents.emit('did-finish-load');
+  window.emit('restore');
+  minimized = false;
+  await turn();
+  assert.deepEqual(h.calls.splice(0), ['browser:state', 'cache:stats']);
+  window.emit('focus');
+  window.emit('show');
+  assert.equal(h.calls.length, 0);
+  minimized = true;
+  window.emit('minimize');
+  window.emit('restore');
+  window.emit('minimize');
+  await turn();
+  assert.equal(h.timers.size, 0);
+  minimized = false;
+  window.emit('focus');
+  assert.deepEqual(h.calls, ['browser:state', 'cache:stats']);
+  assert.equal(h.timers.size, 2);
 });
 
 test('native hide and minimize stop sidebar polling even if the page reports visible', async () => {

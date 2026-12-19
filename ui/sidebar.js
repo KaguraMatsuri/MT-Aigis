@@ -1993,6 +1993,16 @@
   api.on('window:visibility', function (visible) {
     windowVisible = visible;
     syncBrowserPolling();
+    if (!visible && sidebarTransitionTask) {
+      // A minimized window may never paint the first frame that starts the CSS clock.
+      var targets = '#sidebar, .sidebar-content, .sidebar-toggle-glyph, .game-actions, #unit-scroll-buttons, .volume-control';
+      for (var animation of document.getAnimations()) {
+        if (animation instanceof CSSTransition && animation.startTime === null &&
+            animation.effect.target.matches(targets)) {
+          animation.startTime = document.timeline.currentTime;
+        }
+      }
+    }
   });
   api.on('window:mini:state', syncBrowserPolling);
   syncBrowserPolling();
