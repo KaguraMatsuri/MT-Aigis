@@ -56,11 +56,6 @@
       miniOpacity: '透明度',
       custom: '自定义',
       customUrl: '链接',
-      networkKicker: '网络',
-      cacheKicker: '缓存',
-      vaultKicker: '本地密码',
-      settingsKicker: '偏好设置',
-      updateKicker: '更新',
       aboutKicker: '关于',
       scrollResponse: '滚动',
       scrollAdjusted: '自定义速度',
@@ -88,7 +83,6 @@
       colorModeLight: '浅色',
       colorModeDark: '深色',
       darkFullscreen: '暗色全屏幕',
-      telemetryKicker: '匿名统计',
       telemetryTitle: '使用人数',
       telemetryOnline: '同时在线',
       telemetryDaily: '今日活跃',
@@ -175,7 +169,6 @@
       newsLoading: '正在获取官方公告...',
       newsEmpty: '暂无官方公告',
       newsFailed: '官方公告暂时无法获取',
-      newsStale: '显示上次获取的公告',
       newsOpen: '打开官方公告',
       categoryUpdate: '更新',
       categoryMainte: '维护',
@@ -202,11 +195,6 @@
       miniOpacity: '透明度',
       custom: '自訂',
       customUrl: '連結',
-      networkKicker: '網路',
-      cacheKicker: '快取',
-      vaultKicker: '本機密碼',
-      settingsKicker: '偏好設定',
-      updateKicker: '更新',
       aboutKicker: '關於',
       scrollResponse: '捲動',
       scrollAdjusted: '自訂速度',
@@ -234,7 +222,6 @@
       colorModeLight: '淺色',
       colorModeDark: '深色',
       darkFullscreen: '暗色全螢幕',
-      telemetryKicker: '匿名統計',
       telemetryTitle: '使用人數',
       telemetryOnline: '同時在線',
       telemetryDaily: '今日活躍',
@@ -321,7 +308,6 @@
       newsLoading: '正在取得官方公告...',
       newsEmpty: '暫無官方公告',
       newsFailed: '暫時無法取得官方公告',
-      newsStale: '顯示上次取得的公告',
       newsOpen: '開啟官方公告',
       categoryUpdate: '更新',
       categoryMainte: '維護',
@@ -348,11 +334,6 @@
       miniReveal: 'Show on hover and hide when the pointer leaves',
       miniOpacity: 'Opacity',
       customUrl: 'Link',
-      networkKicker: 'Network',
-      cacheKicker: 'Cache',
-      vaultKicker: 'Local Passwords',
-      settingsKicker: 'Preferences',
-      updateKicker: 'Update',
       aboutKicker: 'About',
       scrollResponse: 'Scroll',
       scrollAdjusted: 'Custom speed',
@@ -380,7 +361,6 @@
       colorModeLight: 'Light',
       colorModeDark: 'Dark',
       darkFullscreen: 'Dark in Full Screen',
-      telemetryKicker: 'Anonymous Usage',
       telemetryTitle: 'Usage Counts',
       telemetryOnline: 'Online Now',
       telemetryDaily: 'Active Today',
@@ -467,7 +447,6 @@
       newsLoading: 'Loading official notices...',
       newsEmpty: 'No official notices',
       newsFailed: 'Official notices unavailable',
-      newsStale: 'Showing cached notices',
       newsOpen: 'Open official notice',
       categoryUpdate: 'Update',
       categoryMainte: 'Maintenance',
@@ -494,11 +473,6 @@
       miniOpacity: '不透明度',
       custom: 'カスタム',
       customUrl: 'リンク',
-      networkKicker: 'ネットワーク',
-      cacheKicker: 'キャッシュ',
-      vaultKicker: 'ローカルパスワード',
-      settingsKicker: '設定',
-      updateKicker: 'アップデート',
       aboutKicker: '情報',
       scrollResponse: 'スクロール',
       scrollAdjusted: '速度を指定',
@@ -526,7 +500,6 @@
       colorModeLight: 'ライト',
       colorModeDark: 'ダーク',
       darkFullscreen: '全画面時はダークモード',
-      telemetryKicker: '匿名統計',
       telemetryTitle: '利用数',
       telemetryOnline: '現在オンライン',
       telemetryDaily: '本日の利用',
@@ -613,7 +586,6 @@
       newsLoading: '公式のお知らせを取得中...',
       newsEmpty: '公式のお知らせはありません',
       newsFailed: '公式のお知らせを取得できません',
-      newsStale: '前回取得したお知らせを表示中',
       newsOpen: '公式のお知らせを開く',
       categoryUpdate: '更新',
       categoryMainte: 'メンテナンス',
@@ -856,7 +828,7 @@
     return api.invoke('browser:state').then(function (browser) {
       if (deferWhileScrolling && sidebarScrolling) return null;
       if (isGamePageVisible()) {
-        updateText('page-title', browser.title || 'MT-Aigis');
+        updatePageTitle(browser.title);
         updateText('page-url', browser.url || 'https://play.games.dmm.com/game/aigisc');
         updateText('zoom-value', Math.round((browser.zoomFactor || 1) * 100) + '%');
         if (!scrollLevelRequest && !byId('scroll-level').matches(':active')) {
@@ -1038,7 +1010,7 @@
     list.textContent = '';
     status.classList.toggle('error', !!gameNewsState.error && !gameNewsState.stale);
     if (gameNewsState.error) {
-      status.textContent = gameNewsState.stale ? t('newsStale') : t('newsFailed');
+      status.textContent = gameNewsState.stale ? '' : t('newsFailed');
     } else {
       status.textContent = items.length ? '' : t('newsEmpty');
     }
@@ -1173,6 +1145,10 @@
   function updateText(id, value) {
     var element = byId(id);
     if (element.textContent !== value) element.textContent = value;
+  }
+
+  function updatePageTitle(title) {
+    updateText('page-title', (title || '').replace(/ - DMM GAMES$/, '') || 'MT-Aigis');
   }
 
   function updateDisabled(control, disabled) {
@@ -1821,7 +1797,7 @@
     });
   });
 
-  api.on('browser:title', function (title) { byId('page-title').textContent = title || 'MT-Aigis'; });
+  api.on('browser:title', updatePageTitle);
   api.on('browser:loading-surface', updateLoadingSurface);
   api.on('browser:error', function (message) { setRuntime(message || t('loadFailed'), true); });
   api.on('sidebar:state', function (state) { applySidebarState(!!state.collapsed, false); });
