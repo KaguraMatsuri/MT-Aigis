@@ -1,0 +1,168 @@
+const assert = require('node:assert/strict');
+const { once } = require('node:events');
+const http = require('node:http');
+const test = require('node:test');
+const { createGameTranslator } = require('../lib/game-translation');
+
+function completion(rows) {
+  return { choices: [{ finish_reason: 'stop', message: { content: JSON.stringify(rows) } }] };
+}
+
+async function provider(t, respond) {
+  const requests = [];
+  const server = http.createServer(async (req, res) => {
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const body = JSON.parse(Buffer.concat(chunks).toString());
+    const rows = JSON.parse(body.messages[1].content);
+    requests.push({ method: req.method, url: req.url, headers: req.headers, body, rows });
+    res.setHeader('Content-Type', 'application/json');
+    if (respond) return respond(res, rows, requests.length);
+    const translated = rows.map(({ id, text }) => ({ id, text: '>' + text }));
+    res.end(JSON.stringify(completion(translated.reverse())));
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => {
+    server.close();
+    server.closeAllConnections();
+  });
+  const endpoint = 'http://127.0.0.1:' + server.address().port + '/v1/chat/completions';
+  const client = options => createGameTranslator({ endpoint, model: 'test-model', language: 'zh', ...options });
+  return { requests, client, endpoint };
+}
+
+test('sends only requested text, caches successful news per instance and never caches screenshots', async t => {
+  const { client, requests } = await provider(t);
+  const translator = client({ apiKey: 'test-key' });
+  const titles = ['メンテナンス', '重要'];
+  assert.equal(requests.length, 0);
+  assert.deepEqual(await translator.translateTitles([...titles, titles[0]]), ['>メンテナンス', '>重要', '>メンテナンス']);
+  const { method, url, headers, body, rows } = requests[0];
+  assert.equal(method, 'POST');
+  assert.equal(url, '/v1/chat/completions');
+  assert.equal(headers.authorization, 'Bearer test-key');
+  assert.equal(headers.cookie, undefined);
+  assert.equal(headers['content-type'], 'application/json');
+  assert.equal(body.model, 'test-model');
+  assert.equal(body.stream, false);
+  assert.deepEqual(body.messages.map(message => message.role), ['system', 'user']);
+  assert.match(body.messages[0].content, /Simplified Chinese/);
+  assert.equal(JSON.stringify(body).includes('test-key'), false);
+  assert.deepEqual(rows, [{ id: 0, text: titles[0] }, { id: 1, text: titles[1] }]);
+  assert.deepEqual(await translator.translateTitles(titles), ['>メンテナンス', '>重要']);
+  assert.equal(requests.length, 1);
+  const detail = '本文\n11:00 ～ 15:00';
+  assert.equal(await translator.translateBody(detail), '>' + detail);
+  assert.equal(await translator.translateBody(detail), '>' + detail);
+  assert.deepEqual(requests[1].rows, [{ id: 0, text: detail }]);
+  assert.deepEqual(await translator.translateTitles(['重要', '更新']), ['>重要', '>更新']);
+  assert.deepEqual(requests[2].rows, [{ id: 0, text: '更新' }]);
+  for (let i = 0; i < 2; i++) {
+    assert.deepEqual(await translator.translateScreenshot(['重要', '重要']), ['>重要', '>重要']);
+  }
+  assert.equal(requests.length, 5);
+  for (const { rows } of requests.slice(3)) assert.equal(rows.length, 2);
+  for (const [language, expected] of [['en', 'English'], ['zh-Hant', 'Traditional Chinese'], ['ja', 'Japanese']]) {
+    assert.equal(await client({ language }).translateBody(detail), '>' + detail);
+    assert.ok(requests.at(-1).body.messages[0].content.includes(expected));
+    assert.equal(requests.at(-1).headers.authorization, undefined);
+  }
+  assert.equal(requests.length, 8);
+});
+
+test('uses IDs, preserving screenshot order for every permutation of three rows', async t => {
+  const orders = [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]];
+  const { client } = await provider(t, (res, rows, index) => {
+    res.end(JSON.stringify(completion(orders[index - 1].map(id => ({ id, text: 't' + id })))));
+  });
+  const translator = client();
+  for (const order of orders) {
+    assert.deepEqual(await translator.translateScreenshot(['a', 'b', 'c']), ['t0', 't1', 't2'], String(order));
+  }
+});
+
+test('rejects incomplete, ambiguous, refused or oversized translations and does not cache failures', async t => {
+  const good = [{ id: 0, text: 'a' }, { id: 1, text: 'b' }];
+  const failures = [
+    completion([]), completion([good[0], good[0]]), completion([good[0], { id: 2, text: 'b' }]),
+    completion([good[0], { id: '1', text: 'b' }]), completion([good[0], { id: 1, text: ' ' }]),
+    completion([good[0], { id: 1, text: 'x'.repeat(501) }]),
+    { choices: [{ finish_reason: 'length', message: { content: JSON.stringify(good) } }] },
+    { choices: [{ finish_reason: 'stop', message: { refusal: 'refused', content: JSON.stringify(good) } }] },
+    { choices: [{ finish_reason: 'stop', message: { content: 'not JSON' } }] },
+    { ...completion(good), padding: 'x'.repeat(256 * 1024) },
+  ];
+  const { client, requests } = await provider(t, (res, rows, index) => {
+    res.end(JSON.stringify(failures[index - 1] ?? completion(good)));
+  });
+  const translator = client();
+  const titles = ['更新', '重要'];
+  for (let i = 0; i < failures.length; i++) assert.deepEqual(await translator.translateTitles(titles), titles);
+  assert.deepEqual(await translator.translateTitles(titles), ['a', 'b']);
+  assert.equal(requests.length, failures.length + 1);
+});
+
+test('does not forward credentials through redirects or surface provider errors', async t => {
+  const { client, requests, endpoint } = await provider(t, (res, rows, index) => {
+    if (index === 1) res.writeHead(307, { Location: '/other' });
+    else res.writeHead(401);
+    res.end('test-key provider details');
+  });
+  const translator = client({ apiKey: 'test-key' });
+  assert.equal(await translator.translateBody('本文'), '本文');
+  assert.equal(await translator.translateBody('本文'), '本文');
+  assert.deepEqual(requests.map(req => req.url), ['/v1/chat/completions', '/v1/chat/completions']);
+  for (const options of [
+    { endpoint: endpoint + '?key=ignored' }, { endpoint: endpoint + '#fragment' },
+    { endpoint: endpoint.replace('127.0.0.1', 'user:password@127.0.0.1') },
+    { endpoint: 'invalid' }, { language: 'invalid' }, { model: ' ' }, { apiKey: 'key\nignored' },
+  ]) {
+    assert.equal(await client(options).translateBody('本文'), '本文');
+  }
+  assert.equal(requests.length, 2);
+});
+
+test('allows HTTPS and loopback HTTP only, and limits input before fetch', async t => {
+  const send = t.mock.method(globalThis, 'fetch', async () =>
+    Response.json(completion([{ id: 0, text: 'ok' }])));
+  const client = endpoint => createGameTranslator({ endpoint, model: 'test', language: 'en' });
+  for (const endpoint of [
+    'http://127.0.0.1.evil.example/v1/chat/completions', 'http://localhost.example/',
+    'http://192.168.0.1/', 'http://[::]/', 'http://api.example/', 'file:///test',
+  ]) {
+    assert.equal(await client(endpoint).translateBody('本文'), '本文');
+  }
+  const local = client('http://localhost/v1/chat/completions');
+  for (const texts of [[], [' '], [null], ['a'.repeat(12000), 'b'], Array(257).fill('a')]) {
+    assert.deepEqual(await local.translateScreenshot(texts), texts);
+  }
+  assert.equal(send.mock.callCount(), 0);
+  for (const endpoint of ['https://api.example/', 'http://localhost/', 'http://[::1]/', 'http://127.0.0.1/']) {
+    assert.equal(await client(endpoint).translateBody('本文'), 'ok');
+    const [url, options] = send.mock.calls.at(-1).arguments;
+    assert.equal(url.href, endpoint);
+    assert.equal(options.credentials, 'omit');
+    assert.equal(options.redirect, 'error');
+  }
+});
+
+test('closing a notice cancels its request without caching a late result', { timeout: 5000 }, async t => {
+  let notify;
+  const received = new Promise(resolve => { notify = resolve; });
+  const { client, requests } = await provider(t, (res, rows, index) => {
+    if (index === 1) notify(res);
+    else res.end(JSON.stringify(completion([{ id: 0, text: 'ok' }])));
+  });
+  const translator = client();
+  assert.equal(await translator.translateBody('本文', AbortSignal.abort()), '本文');
+  const controller = new AbortController();
+  const pending = translator.translateBody('本文', controller.signal);
+  const response = await received;
+  const closed = once(response, 'close');
+  controller.abort();
+  assert.equal(await pending, '本文');
+  await closed;
+  assert.equal(await translator.translateBody('本文'), 'ok');
+  assert.equal(requests.length, 2);
+});
