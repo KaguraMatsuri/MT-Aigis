@@ -15,15 +15,6 @@ module.exports = async function afterPack(context) {
 
   if (!fs.existsSync(plistPath)) return;
 
-  // Build before signing, outside the ASAR, so end users need no Swift toolchain.
-  const helpers = path.join(contentsPath, 'Helpers');
-  fs.mkdirSync(helpers, { recursive: true });
-  execFileSync('/usr/bin/xcrun', [
-    'swiftc', '-O', '-target', 'arm64-apple-macosx15.0',
-    path.join(context.packager.projectDir, 'scripts', 'game-ocr.swift'),
-    '-o', path.join(helpers, 'game-ocr'),
-  ]);
-
   execFileSync('/usr/bin/plutil', ['-replace', 'CFBundleDisplayName', '-string', 'MT-Aigis', plistPath]);
   execFileSync('/usr/bin/plutil', ['-replace', 'CFBundleName', '-string', 'MT-Aigis', plistPath]);
   execFileSync('/usr/bin/plutil', ['-replace', 'CFBundleExecutable', '-string', 'MT-Aigis', plistPath]);

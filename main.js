@@ -29,8 +29,6 @@ const { getGameProxyConfig } = require('./lib/game-proxy');
 const { createMiniWindowControls } = require('./lib/mini-window');
 const { createGameTranslator, resolveTranslationSettings, publicTranslationSettings } = require('./lib/game-translation');
 const { captureGameImage } = require('./lib/game-capture');
-const { recognizeLocalGameText } = require('./lib/game-ocr');
-const { groupTextLines } = require('./lib/translation-layout');
 const {
   getAutofillSuggestion,
   getAutofillValues,
@@ -1982,7 +1980,7 @@ function normalizeOverlayState(payload, previous) {
   const kind = source.kind || (previous && previous.kind) || '';
   if (kind === 'game-translation') {
     // Built in the main process only. Keep the native overlay bounded even if a
-    // future caller accidentally passes untrusted OCR or provider output here.
+    // future caller accidentally passes untrusted provider output here.
     const image = typeof source.image === 'string' &&
       /^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(source.image) && source.image.length <= 32 * 1024 * 1024
       ? source.image : '';
@@ -3706,21 +3704,16 @@ ipcMain.handle('translation:screenshot', (event) => {
     try {
       const shot = await captureGameImage(view, current);
       if (!shot) return unavailable;
-      const rows = await recognizeLocalGameText(shot.input, { signal });
+      const translated = await api.translateScreenshot(shot.png, signal);
       if (!current()) return cancelled;
-      if (!rows.length) return { ok: false, error: 'empty' };
-      const groups = groupTextLines(rows);
-      const texts = groups.map(line => line.text);
-      const translated = await api.translateScreenshot(texts, signal);
-      if (!current()) return cancelled;
-      if (translated === texts) return { ok: false, error: 'failed' };
+      if (!translated?.length) return { ok: false, error: 'empty' };
       const opened = await showOverlay({
         kind: 'game-translation', image: 'data:image/png;base64,' + shot.png.toString('base64'),
-        aspect: shot.aspect, lines: groups.map((line, i) => ({ ...line, text: translated[i] })),
+        aspect: shot.aspect, lines: translated,
       }, signal);
       return opened ? { ok: true } : unavailable;
     } catch (error) {
-      return { ok: false, error: error.message === 'OCR_UNAVAILABLE' ? 'ocr' : 'failed' };
+      return { ok: false, error: 'failed' };
     }
   });
 });

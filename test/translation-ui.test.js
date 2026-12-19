@@ -157,9 +157,9 @@ test('manual screen translation blocks double-clicks and exposes only localized 
   assert.ok(screen.disabled);
   await screen.fire('click');
   assert.deepEqual(h.sent('translation:screenshot'), [undefined]);
-  pending.resolve({ ok: false, error: 'ocr' });
+  pending.resolve({ ok: false, error: 'failed' });
   await active;
-  assert.equal(message.textContent, 'translationOcr');
+  assert.equal(message.textContent, 'translationFailed');
   assert.equal(screen.disabled, false);
   h.handlers['translation:screenshot'] = () => { throw new Error('private provider diagnostics'); };
   await screen.fire('click');

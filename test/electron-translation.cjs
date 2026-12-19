@@ -1,5 +1,5 @@
 // Run with electron test/electron-translation.cjs. Only --visible opens a desktop window.
-// The app, provider, game and profile are isolated. The local system OCR reads the canvas.
+// The app, provider, game and profile are isolated. The provider receives the full game image.
 const { app, BrowserWindow, session, webContents } = require('electron');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -24,7 +24,7 @@ async function until(check, label, timeout = 8000) {
 }
 fs.mkdirSync(output, { recursive: true });
 fs.mkdirSync(source);
-for (const file of ['main.js', 'preload.js', 'lib', 'resources', 'ui', 'scripts/game-ocr.swift']) {
+for (const file of ['main.js', 'preload.js', 'lib', 'resources', 'ui']) {
   fs.cpSync(path.join(root, file), path.join(source, file), { recursive: true });
 }
 fs.symlinkSync(path.join(root, 'node_modules'), path.join(source, 'node_modules'),
@@ -51,12 +51,25 @@ const server = http.createServer(async (request, response) => {
   assert.equal(request.url, '/v1/chat/completions');
   assert.equal(request.headers.authorization, 'Bearer ' + key);
   assert.equal(request.headers.cookie, undefined);
-  assert.doesNotMatch(data, /image_url|base64|data:image|placeholder-test-secret/);
+  assert.doesNotMatch(data, /placeholder-test-secret/);
   const { messages } = JSON.parse(data);
-  const rows = JSON.parse(messages[1].content);
+  const screenshot = Array.isArray(messages[1].content);
+  let rows;
+  if (screenshot) {
+    const image = messages[1].content.find(part => part.type === 'image_url')?.image_url?.url;
+    assert.match(image || '', /^data:image\/png;base64,/);
+    const png = Buffer.from(image.slice('data:image/png;base64,'.length), 'base64');
+    assert.deepEqual([...png.subarray(0, 8)], [137, 80, 78, 71, 13, 10, 26, 10]);
+    rows = [{ id: 0, text: 'おかえりなさい' }];
+  } else {
+    assert.doesNotMatch(data, /image_url|base64|data:image/);
+    rows = JSON.parse(messages[1].content);
+  }
   requests.push(rows.map(row => row.text));
   const result = rows.map(({ id, text }) => ({ id,
-    text: text === 'お知らせ' ? '公告' : text === '更新内容' ? '更新内容已翻译' : '欢迎回来' }));
+    text: text === 'お知らせ' ? '公告' : text === '更新内容' ? '更新内容已翻译' : '欢迎回来',
+    ...(screenshot ? { x: 0.2, y: 0.6, width: 0.6, height: 0.2 } : {}),
+  }));
   response.end(JSON.stringify({ choices: [{ finish_reason: 'stop', message: { content: JSON.stringify(result.reverse()) } }] }));
 });
 const gameUrl = 'https://play.games.dmm.com/game/aigisc';

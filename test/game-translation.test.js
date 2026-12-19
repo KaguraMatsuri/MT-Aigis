@@ -2,7 +2,7 @@ const assert = require('node:assert/strict');
 const { once } = require('node:events');
 const http = require('node:http');
 const test = require('node:test');
-const { createGameTranslator, resolveTranslationSettings, publicTranslationSettings } = require('../lib/game-translation');
+const { createGameTranslator, resolveTranslationSettings, publicTranslationSettings, MAX_IMAGE_BYTES } = require('../lib/game-translation');
 
 function completion(rows) {
   return { choices: [{ finish_reason: 'stop', message: { content: JSON.stringify(rows) } }] };
@@ -38,10 +38,12 @@ async function provider(t, respond) {
     const chunks = [];
     for await (const chunk of req) chunks.push(chunk);
     const body = JSON.parse(Buffer.concat(chunks).toString());
-    const rows = JSON.parse(body.messages[1].content);
+    const content = body.messages[1].content;
+    const rows = typeof content === 'string' ? JSON.parse(content) : null;
     requests.push({ method: req.method, url: req.url, headers: req.headers, body, rows });
     res.setHeader('Content-Type', 'application/json');
-    if (respond) return respond(res, rows, requests.length);
+    if (respond) return respond(res, rows, requests.length, content);
+    if (!rows) return res.end(JSON.stringify(completion([{ id: 0, text: 'translated', x: 0, y: 0, width: 1, height: 1 }])));
     const translated = rows.map(({ id, text }) => ({ id, text: '>' + text }));
     res.end(JSON.stringify(completion(translated.reverse())));
   });
@@ -82,11 +84,18 @@ test('sends only requested text, caches successful news per instance and never c
   assert.deepEqual(requests[1].rows, [{ id: 0, text: detail }]);
   assert.deepEqual(await translator.translateTitles(['重要', '更新']), ['>重要', '>更新']);
   assert.deepEqual(requests[2].rows, [{ id: 0, text: '更新' }]);
+  const png = Buffer.from('89504e470d0a1a0a', 'hex');
   for (let i = 0; i < 2; i++) {
-    assert.deepEqual(await translator.translateScreenshot(['重要', '重要']), ['>重要', '>重要']);
+    assert.deepEqual(await translator.translateScreenshot(png), [{
+      text: 'translated', x: 0, y: 0, width: 1, height: 1,
+    }]);
   }
   assert.equal(requests.length, 5);
-  for (const { rows } of requests.slice(3)) assert.equal(rows.length, 2);
+  for (const request of requests.slice(3)) {
+    assert.equal(request.rows, null);
+    assert.equal(request.body.messages[1].content[1].type, 'image_url');
+    assert.match(request.body.messages[1].content[1].image_url.url, /^data:image\/png;base64,/);
+  }
   for (const [language, expected] of [['en', 'English'], ['zh-Hant', 'Traditional Chinese'], ['ja', 'Japanese']]) {
     assert.equal(await client({ language }).translateBody(detail), '>' + detail);
     assert.ok(requests.at(-1).body.messages[0].content.includes(expected));
@@ -95,14 +104,21 @@ test('sends only requested text, caches successful news per instance and never c
   assert.equal(requests.length, 8);
 });
 
-test('uses IDs, preserving screenshot order for every permutation of three rows', async t => {
+test('uses IDs and preserves screenshot box order for every response permutation', async t => {
   const orders = [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]];
   const { client } = await provider(t, (res, rows, index) => {
-    res.end(JSON.stringify(completion(orders[index - 1].map(id => ({ id, text: 't' + id })))));
+    res.end(JSON.stringify(completion(orders[index - 1].map(id => ({
+      id, text: 't' + id, x: id / 10, y: id / 10, width: 0.1, height: 0.1,
+    })))));
   });
   const translator = client();
+  const png = Buffer.from('89504e470d0a1a0a', 'hex');
   for (const order of orders) {
-    assert.deepEqual(await translator.translateScreenshot(['a', 'b', 'c']), ['t0', 't1', 't2'], String(order));
+    assert.deepEqual(await translator.translateScreenshot(png), [
+      { text: 't0', x: 0, y: 0, width: 0.1, height: 0.1 },
+      { text: 't1', x: 0.1, y: 0.1, width: 0.1, height: 0.1 },
+      { text: 't2', x: 0.2, y: 0.2, width: 0.1, height: 0.1 },
+    ], String(order));
   }
 });
 
@@ -158,9 +174,9 @@ test('allows HTTPS and loopback HTTP only, and limits input before fetch', async
     assert.equal(await client(endpoint).translateBody('本文'), '本文');
   }
   const local = client('http://localhost/v1/chat/completions');
-  for (const texts of [[], [' '], [null], ['a'.repeat(12000), 'b'], Array(257).fill('a')]) {
-    assert.deepEqual(await local.translateScreenshot(texts), texts);
-  }
+  assert.equal(await local.translateScreenshot(Buffer.alloc(MAX_IMAGE_BYTES + 1)), null);
+  assert.equal(await local.translateScreenshot(Buffer.from('not-png')), null);
+  assert.equal(await local.translateScreenshot(Buffer.alloc(0)), null);
   assert.equal(send.mock.callCount(), 0);
   for (const endpoint of ['https://api.example/', 'http://localhost/', 'http://[::1]/', 'http://127.0.0.1/']) {
     assert.equal(await client(endpoint).translateBody('本文'), 'ok');
