@@ -161,7 +161,7 @@ const APP_TEXT = {
     ready: '准备就绪',
     clickerAllow: '允许',
     clickerDeny: '不允许',
-    clickerTitle: '跳过剧情[{key}]',
+    clickerTitle: '跳过剧情',
     clickerWarning: '剧情跳过功能实现方式为在游戏中进行的随机散布自动点击, 可能会有一定的风险, 请谨慎考虑后使用. 此功能可在设置页彻底关闭.',
     updateChecking: '检查中',
     updateAvailable: '发现新版本 {version}',
@@ -201,7 +201,7 @@ const APP_TEXT = {
     ready: '準備就緒',
     clickerAllow: '允許',
     clickerDeny: '不允許',
-    clickerTitle: '跳過劇情[{key}]',
+    clickerTitle: '跳過劇情',
     clickerWarning: '劇情跳過功能透過在遊戲中隨機分布的自動點擊實現, 可能有一定風險, 請審慎考慮後使用. 可在設定頁完全關閉此功能.',
     updateChecking: '檢查中',
     updateAvailable: '發現新版本 {version}',
@@ -241,7 +241,7 @@ const APP_TEXT = {
     ready: 'Ready',
     clickerAllow: 'Allow',
     clickerDeny: 'Don’t Allow',
-    clickerTitle: 'Skip Story[{key}]',
+    clickerTitle: 'Skip Story',
     clickerWarning: 'Story skipping automatically clicks at random positions in the game. This may carry some risk, so consider it carefully before using it. You can turn this feature off completely in Settings.',
     updateChecking: 'Checking',
     updateAvailable: 'Version {version} is available',
@@ -281,7 +281,7 @@ const APP_TEXT = {
     ready: '準備完了',
     clickerAllow: '許可する',
     clickerDeny: '許可しない',
-    clickerTitle: 'ストーリースキップ[{key}]',
+    clickerTitle: 'ストーリースキップ',
     clickerWarning: 'ストーリースキップ機能は、ゲーム内のランダムな位置を自動でクリックします。利用にはリスクが伴う場合があるため、慎重に検討してから使用してください。設定から完全に無効化できます。',
     updateChecking: '確認中',
     updateAvailable: '新しいバージョン {version} があります',
@@ -2975,10 +2975,9 @@ function confirmClickerUse() {
     });
     try {
       const language = effectiveLanguage();
-      const key = currentConfig.clicker.keyCode.replace(/^(Key|Digit)/, '');
       const opened = await showOverlay({
         kind: 'clicker-consent', language,
-        title: appText('clickerTitle', { key }, language), body: appText('clickerWarning', {}, language),
+        title: appText('clickerTitle', {}, language), body: appText('clickerWarning', {}, language),
         closeLabel: appText('clickerDeny', {}, language), visitLabel: appText('clickerAllow', {}, language),
       }, controller.signal);
       if (opened) {

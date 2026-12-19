@@ -411,12 +411,12 @@ test('routes a game-frame B request to the same platform warning and retries aft
   assert.equal(n.context.currentConfig.clicker.acknowledged, true);
 });
 
-test('localizes the first-use warning and shortcut in every supported language', async () => {
+test('localizes the first-use warning without including the shortcut in its title', async () => {
   const expected = {
-    zh: ['跳过剧情[B]', '设置页'],
-    'zh-Hant': ['跳過劇情[B]', '設定頁'],
-    en: ['Skip Story[B]', 'Settings'],
-    ja: ['ストーリースキップ[B]', '設定'],
+    zh: ['跳过剧情', '设置页'],
+    'zh-Hant': ['跳過劇情', '設定頁'],
+    en: ['Skip Story', 'Settings'],
+    ja: ['ストーリースキップ', '設定'],
   };
   for (const [language, [title, word]] of Object.entries(expected)) {
     const n = native(); await n.ready();
@@ -588,7 +588,7 @@ test('ignores game key forwarding while the client owns focus, including delayed
   }
 });
 
-test('validates and persists bindings while retaining legacy defaults and updating the warning title', async () => {
+test('validates and persists bindings while retaining legacy defaults and the same warning title', async () => {
   const n = native(); await n.ready();
   assert.equal((await n.invoke('clicker:settings', { keyCode: 'KeyA' })).keyCode, 'KeyB');
   assert.equal((await n.invoke('unit-scroll:settings', { leftKeyCode: 'KeyQ' })).leftKeyCode, 'KeyQ');
@@ -602,7 +602,7 @@ test('validates and persists bindings while retaining legacy defaults and updati
   assert.equal(n.saved.length, saved);
   assert.equal(n.context.normalizeConfig({ clicker: { keyCode: 'invalid' } }).clicker.keyCode, 'KeyB');
   const pending = n.invoke('clicker:hold', true); await n.turn();
-  assert.equal(n.dialogs.at(-1).config.title, '跳过剧情[F12]');
+  assert.equal(n.dialogs.at(-1).config.title, '跳过剧情');
   n.respond('deny'); await pending;
 });
 
@@ -878,10 +878,10 @@ function overlayUi() {
 
 test('reuses the platform dialog, focuses deny, ignores backdrop clicks, and treats Escape as denial', () => {
   const u = overlayUi();
-  u.state({ kind: 'clicker-consent', title: '跳过剧情[B]', body: 'fixture warning', closeLabel: '不允许', visitLabel: '允许' });
+  u.state({ kind: 'clicker-consent', title: '跳过剧情', body: 'fixture warning', closeLabel: '不允许', visitLabel: '允许' });
   assert.equal(u.node('native-overlay-dialog').open, true);
   assert.equal(u.node('native-overlay-close').focused, true);
-  assert.equal(u.node('native-overlay-title').textContent, '跳过剧情[B]');
+  assert.equal(u.node('native-overlay-title').textContent, '跳过剧情');
   assert.equal(u.node('native-overlay-kicker').hidden, true);
   assert.equal(u.node('native-overlay-date').hidden, true);
   assert.equal(u.node('native-overlay-open').disabled, false);
