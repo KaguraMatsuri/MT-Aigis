@@ -27,6 +27,10 @@ const { chromeUserAgent, getDesktopCapabilities, normalizeScrollMode } = require
 const { installGameBackgroundActivity } = require('./lib/game-background');
 const { getGameProxyConfig } = require('./lib/game-proxy');
 const { createMiniWindowControls } = require('./lib/mini-window');
+const { createGameTranslator, resolveTranslationSettings, publicTranslationSettings } = require('./lib/game-translation');
+const { captureGameImage } = require('./lib/game-capture');
+const { recognizeLocalGameText } = require('./lib/game-ocr');
+const { groupTextLines } = require('./lib/translation-layout');
 const {
   getAutofillSuggestion,
   getAutofillValues,
@@ -175,6 +179,7 @@ const APP_TEXT = {
     updatePreviewFinished: '预览完成',
     updateProgressHide: '隐藏进度',
     updateProgressClose: '关闭',
+    translateScreen: '截图翻译',
     updateCurrent: '未检测到更新',
     updateDeferred: '已暂缓本次更新',
     updateOpening: '正在打开安装器',
@@ -215,6 +220,7 @@ const APP_TEXT = {
     updatePreviewFinished: '預覽完成',
     updateProgressHide: '隱藏進度',
     updateProgressClose: '關閉',
+    translateScreen: '截圖翻譯',
     updateCurrent: '未偵測到更新',
     updateDeferred: '已暫緩本次更新',
     updateOpening: '正在開啟安裝程式',
@@ -255,6 +261,7 @@ const APP_TEXT = {
     updatePreviewFinished: 'Preview complete',
     updateProgressHide: 'Hide progress',
     updateProgressClose: 'Close',
+    translateScreen: 'Translate screenshot',
     updateCurrent: 'No update found',
     updateDeferred: 'Update postponed for this launch',
     updateOpening: 'Opening installer',
@@ -295,6 +302,7 @@ const APP_TEXT = {
     updatePreviewFinished: 'プレビュー完了',
     updateProgressHide: '進行状況を非表示',
     updateProgressClose: '閉じる',
+    translateScreen: 'スクリーンショット翻訳',
     updateCurrent: '更新はありません',
     updateDeferred: '今回の更新を延期しました',
     updateOpening: 'インストーラを開いています',
@@ -545,6 +553,7 @@ function initializeProfile() {
   const hasProtectedVault = () => [vaultPath, ...existingLegacyCredentialFiles()].some(PlainVault.usesUserKey);
   store = new SecureConfigStore(directory, { keyProvider, hasProtectedVault });
   currentConfig = normalizeConfig(store.load());
+  currentConfig.translation = resolveTranslationSettings(currentConfig.translation).value || defaultConfig().translation;
   const existingProfile = fs.existsSync(store.filePath) || fs.existsSync(vaultPath) || keyProvider?.hasKey();
   if (process.platform === 'linux' && !store.getStatus().healthy && !existingProfile) {
     temporaryProfile = true;
@@ -1291,6 +1300,7 @@ function createWindow() {
   if (DESKTOP.alwaysOnTop) mainWindow.setAlwaysOnTop(!!currentConfig.view.alwaysOnTop);
 
   trackWindowVisibility(mainWindow);
+  mainWindow.once('closed', resetTranslations);
   mainWindow.loadFile(path.join(__dirname, 'ui', 'index.html'));
   mainWindow.once('ready-to-show', () => {
     updateLayout(false);
@@ -1599,6 +1609,10 @@ function createGameView() {
   });
 
   gameView.webContents.on('did-start-navigation', (details, url, isInPlace, isMainFrame) => {
+    if (details.isMainFrame || isMainFrame || clickerFrames.has(details.frame)) {
+      cancelTranslation('screenshot');
+      if (overlayState?.kind === 'game-translation') closeOverlay();
+    }
     if (!details.isMainFrame && !details.isSameDocument &&
       (isPlayableGameFrame(details.url) || clickerFrames.has(details.frame))) {
       stopGameClicker(true);
@@ -1836,6 +1850,8 @@ function setTelemetryConsent(allowed) {
 function normalizeConfig(rawConfig) {
   const base = defaultConfig();
   const source = rawConfig || {};
+  const translation = source.translation && typeof source.translation === 'object'
+    && !Array.isArray(source.translation) ? source.translation : {};
   const clicker = source.clicker || {};
   const cps = Number(clicker.cps);
   const storyKey = isClickerKeyCode(clicker.keyCode) ? clicker.keyCode : base.clicker.keyCode;
@@ -1856,6 +1872,13 @@ function normalizeConfig(rawConfig) {
   return {
     ...base,
     ...cleanSource,
+    translation: {
+      ...base.translation,
+      endpoint: typeof translation.endpoint === 'string' ? translation.endpoint : '',
+      model: typeof translation.model === 'string' ? translation.model : '',
+      apiKey: typeof translation.apiKey === 'string' ? translation.apiKey : '',
+      autoNews: translation.autoNews === true,
+    },
     proxy: source.proxy?.enabled ? { ...source.proxy } : {
       ...base.proxy,
       ...(source.proxy || {}),
@@ -1957,6 +1980,27 @@ function effectiveLanguage() {
 function normalizeOverlayState(payload, previous) {
   const source = payload || {};
   const kind = source.kind || (previous && previous.kind) || '';
+  if (kind === 'game-translation') {
+    // Built in the main process only. Keep the native overlay bounded even if a
+    // future caller accidentally passes untrusted OCR or provider output here.
+    const image = typeof source.image === 'string' &&
+      /^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(source.image) && source.image.length <= 32 * 1024 * 1024
+      ? source.image : '';
+    const aspect = Number(source.aspect);
+    const lines = Array.isArray(source.lines) ? source.lines.slice(0, 256).flatMap(line => {
+      if (!line || typeof line.text !== 'string') return [];
+      const values = [line.x, line.y, line.width, line.height].map(Number);
+      if (!values.every(Number.isFinite) || values[0] < 0 || values[1] < 0 ||
+        values[0] >= 1 || values[1] >= 1 || values[2] <= 0 || values[3] <= 0) return [];
+      const [x, y, width, height] = values;
+      const text = line.text.trim().slice(0, 4000);
+      if (!text) return [];
+      return [{ text, x, y, width: Math.min(width, 1 - x), height: Math.min(height, 1 - y) }];
+    }) : [];
+    if (!image || !(aspect >= 0.1 && aspect <= 10) || !lines.length) return null;
+    return { kind, image, aspect, lines,
+      title: appText('translateScreen'), closeLabel: appText('updateProgressClose'), language: effectiveLanguage() };
+  }
   if (!['game-news', 'app-update', 'app-update-progress', 'clicker-consent'].includes(kind)) return null;
   const base = previous && previous.kind === kind ? previous : {};
   const text = (key, limit) => String(
@@ -1982,8 +2026,28 @@ function isUpdateOverlay(kind) {
   return kind === 'app-update' || kind === 'app-update-progress';
 }
 
+let translationClient = null;
+const translationTasks = new Map();
+
+function cancelTranslation(kind) {
+  const task = translationTasks.get(kind);
+  if (!task) return;
+  translationTasks.delete(kind);
+  task.controller.abort();
+}
+
+function resetTranslations() {
+  for (const kind of translationTasks.keys()) cancelTranslation(kind);
+  translationClient = null;
+  if (overlayState?.kind === 'game-translation') closeOverlay();
+}
+
 function applyOverlayBounds() {
   if (!mainWindow || mainWindow.isDestroyed() || !overlayView) return false;
+  if (overlayState?.kind === 'game-translation' && gameView) {
+    overlayView.setBounds(gameView.getBounds());
+    return true;
+  }
   const size = mainWindow.getContentSize();
   overlayView.setBounds({ x: 0, y: 0, width: size[0], height: size[1] });
   return true;
@@ -2027,6 +2091,8 @@ async function showOverlay(payload, signal) {
   if (!mainWindow || mainWindow.isDestroyed() || signal?.aborted) return false;
   const nextState = normalizeOverlayState(payload, null);
   if (!nextState) return false;
+  if (nextState.kind !== 'game-translation') cancelTranslation('screenshot');
+  if (overlayState?.kind === 'game-news') cancelTranslation('detail');
   const blockedByUpdate = () => !isUpdateOverlay(nextState.kind) &&
     (isUpdateOverlay(overlayState?.kind) || updateProgressFallback || (gameViewFallbackHidden && updatePrompt));
   if (blockedByUpdate()) return false;
@@ -2063,6 +2129,10 @@ function closeOverlay() {
   if (!mainWindow || mainWindow.isDestroyed() || !overlayView) return false;
   const kind = overlayState && overlayState.kind;
   if (kind === 'app-update' && updatePrompt) return resolveUpdatePrompt('later');
+  if (kind === 'game-news') cancelTranslation('detail');
+  if (kind === 'game-translation' && !overlayView.webContents.isDestroyed()) {
+    overlayView.webContents.send('native-overlay:state', null);
+  }
   overlayState = null;
   overlayView.setVisible(false);
   sendToRenderer('native-overlay:closed', { kind });
@@ -2149,6 +2219,7 @@ function applyGameViewBounds(sidebarWidth, skipUnchanged = false) {
         current.width === bounds.width && current.height === bounds.height) return false;
   }
   gameView.setBounds(bounds);
+  if (overlayState?.kind === 'game-translation') applyOverlayBounds();
   return true;
 }
 
@@ -2460,6 +2531,7 @@ function getScrollLevel() {
 
 function getPublicConfig() {
   return {
+    translation: publicTranslationSettings(currentConfig.translation),
     proxy: {
       ...currentConfig.proxy,
     },
@@ -3549,6 +3621,110 @@ ipcMain.handle('network:ping', async (_, target) => {
   return pingTarget(target);
 });
 
+ipcMain.handle('translation:save', (event, input) => {
+  if (!isWindowControlSender(event) || !store.getStatus().healthy) return { ok: false, error: 'storage' };
+  const { value, error } = resolveTranslationSettings(input, currentConfig.translation);
+  if (error) return { ok: false, error };
+  const next = { ...currentConfig, translation: value };
+  try {
+    store.save(next);
+  } catch {
+    return { ok: false, error: 'storage' };
+  }
+  currentConfig = next;
+  resetTranslations();
+  return { ok: true, translation: publicTranslationSettings(value) };
+});
+
+// One cancellable task per user action. Re-rendering the same notice does
+// not send a second request. No game cookies enter the translation client.
+function runTranslation(kind, identity, fallback, work) {
+  const settings = currentConfig.translation;
+  const language = effectiveLanguage();
+  if (translationClient?.language !== language) {
+    resetTranslations();
+    translationClient = { language, api: createGameTranslator({ ...settings, language }) };
+  }
+  const previous = translationTasks.get(kind);
+  if (previous?.identity === identity) return previous.promise;
+  cancelTranslation(kind);
+  const client = translationClient.api;
+  const controller = new AbortController();
+  const task = { identity, controller };
+  translationTasks.set(kind, task);
+  task.promise = (async () => {
+    try {
+      const result = await work(client, controller.signal);
+      return controller.signal.aborted ? fallback : result;
+    } catch {
+      return fallback;
+    } finally {
+      if (translationTasks.get(kind) === task) translationTasks.delete(kind);
+    }
+  })();
+  return task.promise;
+}
+
+ipcMain.handle('translation:titles', (event, urls) => {
+  if (!isWindowControlSender(event) || !currentConfig.translation.autoNews ||
+      !Array.isArray(urls) || !urls.length || urls.length > GAME_NEWS_LIMIT) return [];
+  const titles = urls.map(url => gameNewsCache.items.find(item => item.url === url)?.title);
+  if (titles.some(title => !title)) return [];
+  return runTranslation('titles', JSON.stringify(titles), [], (api, signal) => api.translateTitles(titles, signal));
+});
+
+ipcMain.handle('translation:detail', (event, url) => {
+  if (!isWindowControlSender(event) || !currentConfig.translation.autoNews ||
+      overlayState?.kind !== 'game-news' || overlayState.url !== url) return null;
+  // Only translate an opened, already fetched official notice, never a
+  // renderer-supplied text or a background prefetch.
+  const detail = gameNewsDetailCache.get(url);
+  if (!detail?.body) return null;
+  return runTranslation('detail', detail, null, async (api, signal) => {
+    const [title] = await api.translateTitles([detail.title], signal);
+    const body = await api.translateBody(detail.body, signal);
+    if (overlayState?.url !== url || gameNewsDetailCache.get(url) !== detail) return null;
+    return { title, body };
+  });
+});
+
+ipcMain.handle('translation:screenshot', (event) => {
+  const unavailable = { ok: false, error: 'unavailable' };
+  if (!isWindowControlSender(event)) return unavailable;
+  if (!currentConfig.translation.endpoint) return { ok: false, error: 'config' };
+  const view = gameView;
+  const entry = [...clickerFrames.values()].find(validClickerFrame);
+  const playable = () => entry && view && gameView === view && gameViewAttached &&
+    !view.webContents.isDestroyed() && gameContentReady && !gameViewLoadingMasked && !gameViewFallbackHidden &&
+    !overlayState && !sidebarTransitionActive && !gameProxyBlocked && !miniWindowMode &&
+    validClickerFrame(entry) && isGameUrl(view.webContents.getURL()) &&
+    view.webContents.getURL().startsWith('https://') && entry.frame.url.startsWith('https://');
+  if (!playable()) return unavailable;
+  const cancelled = { ok: false, error: 'cancelled' };
+  return runTranslation('screenshot', entry, cancelled, async (api, signal) => {
+    const current = () => !signal.aborted && playable();
+    try {
+      const shot = await captureGameImage(view, current);
+      if (!shot) return unavailable;
+      const rows = await recognizeLocalGameText(shot.input, { signal });
+      if (!current()) return cancelled;
+      if (!rows.length) return { ok: false, error: 'empty' };
+      const groups = groupTextLines(rows);
+      const texts = groups.map(line => line.text);
+      const translated = await api.translateScreenshot(texts, signal);
+      if (!current()) return cancelled;
+      if (translated === texts) return { ok: false, error: 'failed' };
+      const opened = await showOverlay({
+        kind: 'game-translation', image: 'data:image/png;base64,' + shot.png.toString('base64'),
+        aspect: shot.aspect, lines: groups.map((line, i) => ({ ...line, text: translated[i] })),
+      }, signal);
+      return opened ? { ok: true } : unavailable;
+    } catch (error) {
+      return { ok: false, error: error.message === 'OCR_UNAVAILABLE' ? 'ocr' : 'failed' };
+    }
+  });
+});
+
 ipcMain.handle('game-news:list', (_, force) => {
   return getGameNews(Boolean(force));
 });
@@ -3700,6 +3876,7 @@ ipcMain.handle('scroll:set-mode', (event, mode) => {
 });
 
 ipcMain.handle('language:set', (_, language) => {
+  resetTranslations();
   return setLanguage(language);
 });
 

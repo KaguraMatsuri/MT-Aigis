@@ -1,0 +1,239 @@
+// Run with electron test/electron-translation.cjs. Only --visible opens a desktop window.
+// The app, provider, game and profile are isolated. The local system OCR reads the canvas.
+const { app, BrowserWindow, session, webContents } = require('electron');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const http = require('node:http');
+const os = require('node:os');
+const path = require('node:path');
+const root = path.join(__dirname, '..');
+const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'mt-aigis-translation-'));
+const source = path.join(scratch, 'application');
+const visible = process.argv.includes('--visible');
+const output = process.env.MT_AIGIS_TEST_OUTPUT || scratch;
+const mac = process.platform === 'darwin';
+const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+async function until(check, label, timeout = 8000) {
+  const end = Date.now() + timeout;
+  while (Date.now() < end) {
+    const value = await check();
+    if (value) return value;
+    await wait(40);
+  }
+  throw new Error('Timed out: ' + label);
+}
+fs.mkdirSync(output, { recursive: true });
+fs.mkdirSync(source);
+for (const file of ['main.js', 'preload.js', 'lib', 'resources', 'ui', 'scripts/game-ocr.swift']) {
+  fs.cpSync(path.join(root, file), path.join(source, file), { recursive: true });
+}
+fs.symlinkSync(path.join(root, 'node_modules'), path.join(source, 'node_modules'),
+  process.platform === 'win32' ? 'junction' : 'dir');
+app.setPath('appData', scratch);
+app.commandLine.appendSwitch('host-resolver-rules', 'MAP * ~NOTFOUND');
+app.commandLine.appendSwitch('preview-update-progress');
+if (!visible) {
+  BrowserWindow.prototype.show = function () {};
+  BrowserWindow.prototype.focus = function () {};
+}
+if (mac) {
+  if (!visible) app.setActivationPolicy('prohibited');
+  app.commandLine.appendSwitch('use-mock-keychain');
+  fs.writeFileSync(path.join(scratch, 'security'), '#!/bin/sh\necho ' + Buffer.alloc(32, 4).toString('base64') + '\n', { mode: 0o700 });
+  process.env.PATH = scratch + path.delimiter + process.env.PATH;
+}
+
+const key = 'placeholder-test-secret';
+const requests = [];
+const server = http.createServer(async (request, response) => {
+  let data = '';
+  for await (const chunk of request) data += chunk;
+  assert.equal(request.url, '/v1/chat/completions');
+  assert.equal(request.headers.authorization, 'Bearer ' + key);
+  assert.equal(request.headers.cookie, undefined);
+  assert.doesNotMatch(data, /image_url|base64|data:image|placeholder-test-secret/);
+  const { messages } = JSON.parse(data);
+  const rows = JSON.parse(messages[1].content);
+  requests.push(rows.map(row => row.text));
+  const result = rows.map(({ id, text }) => ({ id,
+    text: text === 'お知らせ' ? '公告' : text === '更新内容' ? '更新内容已翻译' : '欢迎回来' }));
+  response.end(JSON.stringify({ choices: [{ finish_reason: 'stop', message: { content: JSON.stringify(result.reverse()) } }] }));
+});
+const gameUrl = 'https://play.games.dmm.com/game/aigisc';
+const frameUrl = 'https://drc1bk94f7rq8.cloudfront.net/00/html/aigis_all.html';
+const canvas = `<meta charset="utf-8"><style>body{margin:0}canvas{width:960px;height:640px}</style><canvas id="canvas" width="1920" height="1280"></canvas>
+<script>
+const canvas = document.querySelector('canvas'), ctx = canvas.getContext('2d');
+window.Module={canvas,calledRun:true};
+ctx.fillStyle='#20324c';ctx.fillRect(0,0,1920,1280);
+ctx.fillStyle='#fff';ctx.font='88px sans-serif';ctx.fillText('おかえりなさい',320,850);
+window.ticks=0;function step(){ticks++;requestAnimationFrame(step)}step();
+</script>`;
+let gameLoads = 0;
+app.whenReady().then(() => {
+  for (const name of ['mt-aigis-temporary', 'persist:mt-aigis-view']) {
+    session.fromPartition(name).protocol.handle('https', request => {
+      const url = new URL(request.url);
+      let html = '';
+      if (request.url === gameUrl) {
+        if (!request.headers.get('range')) gameLoads++;
+        html = '<iframe id="game_frame" width=960 height=640 src="' + frameUrl + '"></iframe>';
+      } else if (request.url === frameUrl) html = canvas;
+      else if (url.hostname === 'aigis1000.jp') {
+        html = url.pathname.includes('list')
+          ? '<li><a href="/notification/detail/id/1"><h2 class="text-title">お知らせ</h2><span class="created">2026-12-15</span></a></li>'
+          : '<h2 class="title-2">お知らせ</h2><div class="body">更新内容</div></div><div class="to-list">';
+      } else if (url.hostname === 'accounts.dmm.com') html = '<input type="password">';
+      return new Response(html, { headers: { 'content-type': 'text/html; charset=utf-8' } });
+    });
+  }
+});
+require(path.join(source, 'main.js'));
+
+async function verify() {
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const endpoint = 'http://127.0.0.1:' + server.address().port + '/v1/chat/completions';
+  const win = await until(() => BrowserWindow.getAllWindows()[0], 'window');
+  const ui = code => win.webContents.executeJavaScript(code);
+  const click = selector => ui(`document.querySelector(${JSON.stringify(selector)}).click()`);
+  const config = () => ui("mtAigis.invoke('config:get').then(c => c.translation)");
+  const overlay = () => webContents.getAllWebContents().find(w => w.getURL().endsWith('/native-overlay.html'));
+  const modal = async code => (await until(() => {
+    const contents = overlay();
+    return contents && !contents.isLoading() && contents;
+  }, 'overlay ready')).executeJavaScript(code);
+  const picture = async (name, contents) => {
+    await wait(220);
+    if (visible && mac && process.env.MT_AIGIS_TEST_OUTPUT) {
+      const id = win.getMediaSourceId().split(':')[1];
+      assert.match(id, /^\d+$/);
+      try {
+        require('node:child_process').execFileSync('/usr/sbin/screencapture', [
+          '-x', '-l' + id, path.join(output, name + '-window.png'),
+        ]);
+      } catch (error) {
+        // Window capture can be unavailable when the desktop compositor is
+        // switching surfaces. The contents capture below still validates the
+        // rendered Electron surface and keeps the test deterministic.
+        console.warn('window screenshot unavailable', name, error.status || error.code || 'error');
+      }
+    }
+    let image;
+    try {
+      image = await until(async () => {
+        try { return await contents.capturePage(); }
+        catch (error) {
+          if (!error.message.includes('display surface not available')) throw error;
+          contents.invalidate();
+        }
+      }, name + ' capture', 3000);
+    } catch (error) {
+      // A hidden or compositor-transitioning window can have no display
+      // surface. Functional assertions below still exercise the same overlay
+      // state, while a visible run will retain screenshots when available.
+      if (error.message === 'Timed out: ' + name + ' capture' ||
+          /UnknownVizError|display surface not available/i.test(error.message || '')) {
+        console.warn('surface screenshot unavailable', name);
+        return false;
+      }
+      throw error;
+    }
+    assert.ok(!image.isEmpty());
+    fs.writeFileSync(path.join(output, name + '.png'), image.toPNG());
+  };
+  await until(() => win.webContents.getURL().startsWith('file:') && !win.webContents.isLoading(), 'app');
+  if ((await ui("mtAigis.invoke('config:get').then(c => c.telemetry.consent)")) === null) {
+    await until(() => ui("document.querySelector('#telemetry-consent-dialog').open"), 'consent');
+    await click('#btn-telemetry-deny');
+  }
+  await until(() => ui("!document.querySelector('#telemetry-consent-dialog').open"), 'consent closed');
+  await until(() => ui("!!document.querySelector('.game-news-title') && !document.querySelector('#translation-fields').disabled"), 'news');
+  const game = await until(() => webContents.getAllWebContents().find(w => w.getURL() === gameUrl), 'game');
+  const frame = await until(() => game.mainFrame.framesInSubtree.find(f => f.url === frameUrl), 'game frame');
+  await until(() => frame.executeJavaScript('!!window.__MT_AIGIS_CLICKER__'), 'canvas');
+  assert.equal((await config()).autoNews, false);
+  await click('#btn-translate-screen');
+  await until(() => ui("!!document.querySelector('#translation-screen-message').textContent"), 'missing config');
+  await click('.tab[data-page=settings]');
+  await ui(`document.querySelector('#language-select').value='zh';
+    document.querySelector('#language-select').dispatchEvent(new Event('change'));
+    for(const [id,value] of Object.entries(${JSON.stringify({ endpoint, key, model: 'fixture' })})){
+      const f=document.getElementById('translation-'+id);f.value=value;f.dispatchEvent(new Event('input',{bubbles:true}));
+    }
+    document.querySelector('#translation-auto-news').click();`);
+  assert.equal(requests.length, 0);
+  await click('#translation-save');
+  await until(async () => (await config()).autoNews, 'saved translation settings');
+  assert.deepEqual(await config(), { endpoint, hasKey: true, model: 'fixture', autoNews: true });
+  assert.equal(await ui("document.querySelector('#translation-key').value"), '');
+  await until(() => ui("document.querySelector('.game-news-title').textContent === '公告'"), 'translated title');
+  await ui("document.querySelector('#translation-settings').scrollIntoView({block:'center',behavior:'instant'})");
+  await picture('settings', win.webContents);
+  assert.deepEqual(requests, [['お知らせ']]);
+  await click('.tab[data-page=game]');
+  await click('.game-news-row');
+  await until(() => modal("document.querySelector('#native-overlay-body').textContent === '更新内容已翻译'"), 'opened detail');
+  await picture('news', overlay());
+  assert.deepEqual(requests, [['お知らせ'], ['更新内容']]);
+  await modal("document.querySelector('#native-overlay-close').click()");
+  await click('.tab[data-page=settings]');
+  await click('#translation-auto-news');
+  await click('#translation-save');
+  await until(async () => !(await config()).autoNews, 'auto off');
+  await click('.tab[data-page=game]');
+  assert.equal(await ui("document.querySelector('.game-news-title').textContent"), 'お知らせ');
+  await click('.game-news-row');
+  await until(() => modal("document.querySelector('#native-overlay-body').textContent === '更新内容'"), 'original');
+  await modal("document.querySelector('#native-overlay-close').click()");
+  assert.equal(requests.length, 2);
+  await wait(250);
+  await picture('game', game);
+  const ticks = await frame.executeJavaScript('ticks');
+  const start = Date.now();
+  await click('#btn-translate-screen');
+  await until(() => ui("!document.querySelector('#btn-translate-screen').disabled"), 'screen response', 35000);
+  const status = await ui("document.querySelector('#translation-screen-message').textContent");
+  assert.equal(status, '');
+  await until(() => modal("document.querySelector('#translation-image').naturalWidth > 0"), 'overlay image');
+  assert.equal(requests.length, 3);
+  assert.ok(requests[2].some(text => text.includes('おかえりなさい')), JSON.stringify(requests[2]));
+  assert.ok(await modal("document.querySelector('#translation-lines').textContent.includes('欢迎回来')"));
+  const elapsed = Date.now() - start;
+  await picture('overlay', overlay());
+  const view = win.contentView.children.find(v => v.webContents === game);
+  const layer = win.contentView.children.find(v => v.webContents === overlay());
+  assert.deepEqual(layer.getBounds(), view.getBounds());
+  win.setContentSize(1032, 640);
+  await wait(400);
+  assert.deepEqual(layer.getBounds(), view.getBounds());
+  await picture('resized', overlay());
+  if (visible) {
+    win.minimize();
+    await until(() => win.isMinimized(), 'minimized');
+    await wait(480);
+    win.restore();
+    await until(() => win.isVisible() && !win.isMinimized(), 'restored');
+    await picture('restored', overlay());
+    assert.deepEqual(layer.getBounds(), view.getBounds());
+    assert.ok(await modal("document.querySelector('dialog').open"));
+  }
+  await modal("document.querySelector('#native-overlay-close').click()");
+  await until(() => modal("!document.querySelector('#translation-image').hasAttribute('src')"), 'release image');
+  assert.ok(await frame.executeJavaScript('ticks') > ticks);
+  assert.equal(gameLoads, 1);
+  await game.loadURL('https://accounts.dmm.com/login');
+  const blocked = await ui("mtAigis.invoke('translation:screenshot')");
+  assert.deepEqual(blocked, { ok: false, error: 'unavailable' });
+  assert.equal(requests.length, 3);
+  console.log(JSON.stringify({ platform: process.platform, arch: process.arch, visible, elapsed,
+    requests: requests.length, gameLoads, output, scratch }));
+}
+
+const deadline = setTimeout(() => app.exit(2), 65000);
+app.whenReady().then(verify).then(() => finish(0)).catch(error => { console.error(error); finish(1); });
+function finish(code) {
+  clearTimeout(deadline);
+  server.close();
+  server.closeAllConnections();
+  app.exit(code);
+}

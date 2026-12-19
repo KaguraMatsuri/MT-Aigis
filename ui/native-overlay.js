@@ -10,9 +10,61 @@
   var currentKind = '';
   if (!api || !dialog) return;
 
+  function clearTranslation() {
+    document.getElementById('translation-image').removeAttribute('src');
+    document.getElementById('translation-lines').replaceChildren();
+    dialog.setAttribute('aria-describedby', 'native-overlay-body');
+  }
+
+  function renderTranslation(state) {
+    if (!Number.isFinite(state.aspect) || state.aspect <= 0 || !Array.isArray(state.lines) ||
+        typeof state.image !== 'string' || !state.image.startsWith('data:image/png;base64,')) return false;
+    var lines = document.getElementById('translation-lines');
+    var fragment = document.createDocumentFragment();
+    var visible = state.lines.filter(function (line) {
+      return line && typeof line.text === 'string' && line.text.trim() &&
+        [line.x, line.y, line.width, line.height].every(Number.isFinite) &&
+        line.x >= 0 && line.y >= 0 && line.x < 1 && line.y < 1 && line.width > 0 && line.height > 0;
+    });
+    for (var line of visible) {
+      var block = document.createElement('div');
+      block.textContent = line.text;
+      var width = Math.min(1 - line.x, line.width);
+      var height = Math.min(1 - line.y, line.height);
+      block.style.left = (line.x * 100) + '%';
+      block.style.top = (line.y * 100) + '%';
+      block.style.width = (width * 100) + '%';
+      // Use spare space below a short label for wrapping, stopping before
+      // the next row in its column or the lower edge of the image.
+      var bottom = 1;
+      for (var next of visible) {
+        if (next.y > line.y && next.x < line.x + width && next.x + next.width > line.x) {
+          bottom = Math.min(bottom, next.y);
+        }
+      }
+      block.style.minHeight = (height * 100) + '%';
+      block.style.maxHeight = (Math.max(height, bottom - line.y) * 100) + '%';
+      // Size to the available area in image-relative units. Very long translations
+      // can scroll within their box instead of covering neighbouring controls.
+      var rows = line.text.split('\n').length;
+      // Two Latin characters take roughly the width of one CJK character.
+      var units = line.text.replace(/[\x20-\x7e]{2}/g, 'x').length;
+      var size = Math.min(height / (rows * state.aspect), Math.sqrt(width * height / (units * state.aspect)));
+      block.style.setProperty('--text-size', (size * 80) + 'cqw');
+      fragment.appendChild(block);
+    }
+    if (!fragment.childElementCount) return false;
+    document.getElementById('translation-frame').style.setProperty('--image-aspect', state.aspect);
+    document.getElementById('translation-image').src = state.image;
+    lines.replaceChildren(fragment);
+    dialog.setAttribute('aria-describedby', 'translation-lines');
+    return true;
+  }
+
   function closeOverlay() {
     if (dialog.open) dialog.close();
     currentUrl = '';
+    if (currentKind === 'game-translation') clearTranslation();
     if (currentKind === 'app-update') api.respondUpdate('later');
     else if (currentKind === 'clicker-consent') api.respondClicker('deny');
     else api.close();
@@ -20,7 +72,19 @@
   }
 
   api.onState(function (state) {
-    if (!state || ['game-news', 'app-update', 'app-update-progress', 'clicker-consent'].indexOf(state.kind) < 0) return;
+    if (!state && currentKind === 'game-translation') {
+      clearTranslation();
+      if (dialog.open) dialog.close();
+      currentKind = '';
+      return;
+    }
+    if (!state || !['game-news', 'app-update', 'app-update-progress', 'clicker-consent', 'game-translation'].includes(state.kind)) return;
+    var translation = state.kind === 'game-translation';
+    if (currentKind === 'game-translation') clearTranslation();
+    if (translation && !renderTranslation(state)) {
+      api.close();
+      return;
+    }
     var focusClose = !dialog.open || currentKind !== state.kind;
     currentKind = state.kind;
     var updateProgress = currentKind === 'app-update-progress';
@@ -38,7 +102,7 @@
     else progress.removeAttribute('value');
     closeButton.textContent = state.closeLabel || 'Close';
     openButton.textContent = state.visitLabel || 'Open';
-    openButton.hidden = updateProgress;
+    openButton.hidden = updateProgress || translation;
     currentUrl = state.url || '';
     openButton.disabled = currentKind !== 'app-update' && currentKind !== 'clicker-consent' && !currentUrl;
     if (!dialog.open) dialog.showModal();

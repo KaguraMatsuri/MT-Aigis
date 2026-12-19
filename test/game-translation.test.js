@@ -2,11 +2,35 @@ const assert = require('node:assert/strict');
 const { once } = require('node:events');
 const http = require('node:http');
 const test = require('node:test');
-const { createGameTranslator } = require('../lib/game-translation');
+const { createGameTranslator, resolveTranslationSettings, publicTranslationSettings } = require('../lib/game-translation');
 
 function completion(rows) {
   return { choices: [{ finish_reason: 'stop', message: { content: JSON.stringify(rows) } }] };
 }
+
+test('validates translation settings without exposing the saved key', () => {
+  const previous = {
+    endpoint: 'https://example.com/v1/chat/completions',
+    model: 'old-model',
+    apiKey: 'secret',
+    autoNews: true,
+  };
+  assert.deepEqual(resolveTranslationSettings({
+    endpoint: previous.endpoint, model: previous.model, apiKey: '', autoNews: true,
+  }, previous).value, previous);
+  assert.deepEqual(publicTranslationSettings(previous), {
+    endpoint: previous.endpoint, model: previous.model, hasKey: true, autoNews: true,
+  });
+  assert.equal(resolveTranslationSettings({
+    endpoint: 'http://192.168.1.2/v1/chat/completions', model: 'local', apiKey: 'key', autoNews: false,
+  }).error, 'invalid');
+  assert.equal(resolveTranslationSettings({
+    endpoint: 'https://other.example/v1/chat/completions', model: 'local', apiKey: '', autoNews: false,
+  }, previous).error, 'key');
+  assert.deepEqual(resolveTranslationSettings({ endpoint: '', model: '', apiKey: '', autoNews: false }).value, {
+    endpoint: '', model: '', apiKey: '', autoNews: false,
+  });
+});
 
 async function provider(t, respond) {
   const requests = [];

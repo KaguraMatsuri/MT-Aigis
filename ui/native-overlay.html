@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>MT-Aigis</title>
   <link rel="stylesheet" href="sidebar.css">
+  <link rel="stylesheet" href="native-overlay.css">
 </head>
 <body class="native-overlay-page">
   <dialog id="native-overlay-dialog" class="update-dialog game-news-dialog" aria-labelledby="native-overlay-title" aria-describedby="native-overlay-body">
@@ -17,6 +18,10 @@
       <span id="native-overlay-date" class="update-version"></span>
     </div>
     <div id="native-overlay-body" class="update-notes game-news-dialog-body">正在加载公告正文...</div>
+    <div id="translation-frame">
+      <img id="translation-image" alt="" draggable="false">
+      <div id="translation-lines"></div>
+    </div>
     <progress id="native-overlay-progress" class="update-progress-bar" max="100" aria-labelledby="native-overlay-title" hidden></progress>
     <div class="update-dialog-actions">
       <button id="native-overlay-close" class="control" type="button">关闭</button>

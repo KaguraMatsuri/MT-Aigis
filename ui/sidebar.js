@@ -10,6 +10,8 @@
   var scrollLevelRequest = null;
   var gameNewsState = null;
   var currentGameNewsUrl = '';
+  var currentNewsOverlay = null;
+  var translationSettings = null;
   var sidebarTransitionTask = null;
   var pingTasks = {};
   var networkStatus = null;
@@ -141,6 +143,23 @@
       proxyHost: '域名或 IP',
       proxyPort: '端口',
       proxyReloadHint: '切换线路会重新加载一次游戏页面，可能打断当前操作。',
+      translationTitle: 'AI 翻译',
+      translationPrivacy: '公告和截图中识别出的文字会发送给所选服务。截图仅在本机处理。',
+      translationEndpoint: 'API 地址',
+      translationKey: 'API 密钥',
+      translationKeepKey: '留空保留已保存的密钥。',
+      translationModel: '模型',
+      translationAutoNews: '自动翻译公告',
+      translationInvalid: '请填写完整的 HTTPS 接口地址和模型。本机服务可使用 HTTP。',
+      translationNewKey: '更换 API 地址后，请重新输入密钥。',
+      translationStorage: '无法保存翻译设置，请检查系统密钥存储。',
+      translateScreen: '截图翻译',
+      translatingScreen: '正在翻译截图…',
+      translationConfig: '请先在设置中配置 AI 翻译。',
+      translationUnavailable: '请在游戏画面就绪后重试。',
+      translationOcr: '无法识别日文，请检查系统的日语文字识别支持。',
+      translationEmpty: '未识别到文字。',
+      translationFailed: '翻译失败，请检查 API 地址、密钥和模型。',
       pingFailed: '失败',
       pingTimeout: '连接超时',
       readFailed: '读取失败',
@@ -280,6 +299,23 @@
       proxyHost: '網域名稱或 IP',
       proxyPort: '連接埠',
       proxyReloadHint: '切換連線會重新載入一次遊戲頁面，可能中斷目前的操作。',
+      translationTitle: 'AI 翻譯',
+      translationPrivacy: '公告和截圖中辨識出的文字會傳送至所選服務。截圖僅在本機處理。',
+      translationEndpoint: 'API 位址',
+      translationKey: 'API 金鑰',
+      translationKeepKey: '留空以保留已儲存的金鑰。',
+      translationModel: '模型',
+      translationAutoNews: '自動翻譯公告',
+      translationInvalid: '請填寫完整的 HTTPS API 位址和模型。本機服務可使用 HTTP。',
+      translationNewKey: '更換 API 位址後，請重新輸入金鑰。',
+      translationStorage: '無法儲存翻譯設定，請檢查系統金鑰儲存區。',
+      translateScreen: '截圖翻譯',
+      translatingScreen: '正在翻譯截圖…',
+      translationConfig: '請先在設定中配置 AI 翻譯。',
+      translationUnavailable: '請在遊戲畫面就緒後再試。',
+      translationOcr: '無法辨識日文，請檢查系統的日文文字辨識支援。',
+      translationEmpty: '未辨識到文字。',
+      translationFailed: '翻譯失敗，請檢查 API 位址、金鑰和模型。',
       pingFailed: '失敗',
       pingTimeout: '連線逾時',
       readFailed: '讀取失敗',
@@ -419,6 +455,23 @@
       proxyHost: 'Domain name or IP',
       proxyPort: 'Port',
       proxyReloadHint: 'Switching connections reloads the game page and may interrupt what you are doing.',
+      translationTitle: 'AI translation',
+      translationPrivacy: 'The selected service receives notice text and text read from screenshots. Screenshots stay on this device.',
+      translationEndpoint: 'API endpoint',
+      translationKey: 'API key',
+      translationKeepKey: 'Leave blank to keep the saved key.',
+      translationModel: 'Model',
+      translationAutoNews: 'Auto-translate notices',
+      translationInvalid: 'Enter a full HTTPS endpoint and a model. Local services can use HTTP.',
+      translationNewKey: 'Re-enter the API key for the new endpoint.',
+      translationStorage: 'Cannot save translation settings. Check your system key store.',
+      translateScreen: 'Translate screenshot',
+      translatingScreen: 'Translating screenshot…',
+      translationConfig: 'Set up AI translation in Settings first.',
+      translationUnavailable: 'Try again when the game is ready.',
+      translationOcr: 'Japanese text recognition is unavailable. Check your system’s OCR language support.',
+      translationEmpty: 'No text detected.',
+      translationFailed: 'Translation failed. Check your API endpoint, key and model.',
       pingFailed: 'Failed',
       pingTimeout: 'Connection timed out',
       readFailed: 'Read failed',
@@ -558,6 +611,23 @@
       proxyHost: 'ドメイン名または IP',
       proxyPort: 'ポート',
       proxyReloadHint: '接続を切り替えるとゲームページが再読み込みされ、操作が中断されることがあります。',
+      translationTitle: 'AI 翻訳',
+      translationPrivacy: 'お知らせの文章と画像から読み取った文字を指定のサービスに送信します。画像は端末内でのみ処理します。',
+      translationEndpoint: 'API エンドポイント',
+      translationKey: 'API キー',
+      translationKeepKey: '空欄のままにすると保存済みのキーを使用します。',
+      translationModel: 'モデル',
+      translationAutoNews: 'お知らせを自動翻訳',
+      translationInvalid: 'HTTPS の完全な URL とモデルを入力してください。ローカルでは HTTP も使用できます。',
+      translationNewKey: 'API の変更後はキーを再入力してください。',
+      translationStorage: '翻訳設定を保存できません。システムのキーストアを確認してください。',
+      translateScreen: 'スクリーンショット翻訳',
+      translatingScreen: 'スクリーンショットを翻訳中…',
+      translationConfig: '設定で AI 翻訳を設定してください。',
+      translationUnavailable: 'ゲーム画面が表示されたら、もう一度お試しください。',
+      translationOcr: '日本語の文字認識が使えません。システムの日本語 OCR を確認してください。',
+      translationEmpty: '文字を検出できませんでした。',
+      translationFailed: '翻訳できません。API の URL、キー、モデルを確認してください。',
       pingFailed: '失敗',
       pingTimeout: '接続タイムアウト',
       readFailed: '読み取り失敗',
@@ -1002,6 +1072,105 @@
     });
   }
 
+  function translationMessage(element, key, error) {
+    if (key) element.dataset.i18n = key;
+    else delete element.dataset.i18n;
+    element.textContent = key ? t(key) : '';
+    element.classList.toggle('error', !!error);
+  }
+
+  function installTranslationSettings(configTask) {
+    var form = byId('translation-settings');
+    var fields = byId('translation-fields');
+    var endpoint = byId('translation-endpoint');
+    var key = byId('translation-key');
+    var model = byId('translation-model');
+    var autoNews = byId('translation-auto-news');
+    var save = byId('translation-save');
+    var message = byId('translation-message');
+    var screen = byId('btn-translate-screen');
+    var screenMessage = byId('translation-screen-message');
+
+    function syncControls() {
+      var saved = translationSettings;
+      var sameEndpoint = endpoint.value.trim() === saved.endpoint;
+      var changed = !sameEndpoint || key.value !== '' || model.value.trim() !== saved.model ||
+        autoNews.checked !== saved.autoNews;
+      byId('translation-key-hint').hidden = !saved.hasKey || !sameEndpoint;
+      byId('translation-actions').classList.toggle('hidden', !changed);
+      save.disabled = !changed || fields.disabled;
+    }
+
+    function resetEditor() {
+      endpoint.value = translationSettings.endpoint;
+      key.value = '';
+      model.value = translationSettings.model;
+      autoNews.checked = translationSettings.autoNews;
+      syncControls();
+    }
+
+    configTask.then(function (config) {
+      if (!config.translation || config.storage?.healthy === false) {
+        translationMessage(message, config.translation ? 'translationStorage' : 'readFailed', true);
+        return;
+      }
+      translationSettings = config.translation;
+      fields.disabled = screen.disabled = false;
+      resetEditor();
+    }).catch(function () { translationMessage(message, 'readFailed', true); });
+
+    fields.addEventListener('input', function (event) {
+      // Never carry a key typed for one provider over to another provider.
+      if (event.target === endpoint) key.value = '';
+      translationMessage(message);
+      syncControls();
+    });
+    byId('translation-cancel').addEventListener('click', function () {
+      resetEditor();
+      translationMessage(message);
+      endpoint.focus();
+    });
+    form.addEventListener('submit', async function (event) {
+      event.preventDefault();
+      if (fields.disabled || save.disabled) return;
+      fields.disabled = save.disabled = true;
+      translationMessage(message);
+      var result = await api.invoke('translation:save', {
+        endpoint: endpoint.value.trim(), model: model.value.trim(),
+        apiKey: key.value.trim(), autoNews: autoNews.checked,
+      }).catch(function () { return null; });
+      fields.disabled = false;
+      if (!result?.ok) {
+        var error = result?.error === 'key' ? 'translationNewKey' :
+          result?.error === 'invalid' ? 'translationInvalid' : 'translationStorage';
+        translationMessage(message, error, true);
+        syncControls();
+        return;
+      }
+      translationSettings = result.translation;
+      resetEditor();
+      translationMessage(message, 'saved');
+      translationMessage(screenMessage);
+      if (gameNewsState) renderGameNews(gameNewsState);
+    });
+
+    screen.addEventListener('click', async function () {
+      if (screen.disabled) return;
+      screen.disabled = true;
+      translationMessage(screen, 'translatingScreen');
+      translationMessage(screenMessage);
+      var result = await api.invoke('translation:screenshot').catch(function () { return null; });
+      screen.disabled = false;
+      translationMessage(screen, 'translateScreen');
+      if (result?.ok || result?.error === 'cancelled') return;
+      var errors = {
+        config: 'translationConfig', unavailable: 'translationUnavailable',
+        ocr: 'translationOcr', empty: 'translationEmpty',
+      };
+      translationMessage(screenMessage, errors[result?.error] || 'translationFailed', true);
+    });
+  }
+
   function renderGameNews(state) {
     gameNewsState = state || { items: [] };
     var list = byId('game-news-list');
@@ -1015,7 +1184,7 @@
       status.textContent = items.length ? '' : t('newsEmpty');
     }
 
-    items.forEach(function (item) {
+    var titles = items.map(function (item) {
       var button = document.createElement('button');
       var meta = document.createElement('span');
       var category = document.createElement('span');
@@ -1037,13 +1206,22 @@
       button.appendChild(meta);
       button.appendChild(title);
       button.addEventListener('click', function () {
-        showGameNewsDetail(item);
+        showGameNewsDetail(item, translationSettings);
       });
       list.appendChild(button);
+      return title;
     });
+    if (!items.length || !translationSettings?.autoNews) return;
+    // Only update this render's title nodes. A refresh or language change replaces them.
+    api.invoke('translation:titles', items.map(function (item) { return item.url; })).then(function (translated) {
+      if (!titles[0].isConnected || translated.length !== titles.length) return;
+      translated.forEach(function (text, index) {
+        if (text) titles[index].textContent = text;
+      });
+    }).catch(function () { /* Keep official text during service outages. */ });
   }
 
-  function showGameNewsDetail(item) {
+  function showGameNewsDetail(item, saved) {
     var requestedUrl = item.url || '';
     currentGameNewsUrl = requestedUrl;
     var overlayReady = api.invoke('native-overlay:open', {
@@ -1057,29 +1235,30 @@
       visitLabel: t('newsVisitOfficial'),
       url: requestedUrl,
     }).catch(function () { return false; });
-    api.invoke('game-news:detail', requestedUrl).then(function (detail) {
-      if (currentGameNewsUrl !== requestedUrl) return;
-      currentGameNewsUrl = detail.url || currentGameNewsUrl;
-      overlayReady.then(function (opened) {
-        if (!opened || currentGameNewsUrl !== (detail.url || requestedUrl)) return;
-        api.invoke('native-overlay:update', {
-          kind: 'game-news',
-          title: detail.title || item.title || t('gameNews'),
-          date: detail.date || item.date || '',
-          body: detail.body || t('newsDetailFailed'),
-          url: currentGameNewsUrl,
-        });
+    currentNewsOverlay = overlayReady;
+    var language = currentLanguage;
+    function isCurrent() {
+      return currentNewsOverlay === overlayReady && currentGameNewsUrl === requestedUrl;
+    }
+    var source = api.invoke('game-news:detail', requestedUrl).catch(function () { return null; });
+    Promise.all([overlayReady, source]).then(async function ([opened, detail]) {
+      if (!opened || !isCurrent()) return;
+      var original = {
+        kind: 'game-news',
+        title: detail?.title || item.title || t('gameNews'),
+        date: detail?.date || item.date || '',
+        body: detail?.body || t('newsDetailFailed'),
+        url: detail?.url || requestedUrl,
+      };
+      var shown = await api.invoke('native-overlay:update', original);
+      if (!shown || !isCurrent() || !detail?.body || !saved?.autoNews ||
+          saved !== translationSettings || language !== currentLanguage) return;
+      var translated = await api.invoke('translation:detail', original.url);
+      if (!translated || !isCurrent() || saved !== translationSettings || language !== currentLanguage) return;
+      await api.invoke('native-overlay:update', {
+        ...original, title: translated.title || original.title, body: translated.body || original.body,
       });
-    }).catch(function () {
-      if (currentGameNewsUrl !== requestedUrl) return;
-      overlayReady.then(function (opened) {
-        if (!opened || currentGameNewsUrl !== requestedUrl) return;
-        api.invoke('native-overlay:update', {
-          kind: 'game-news',
-          body: t('newsDetailFailed'),
-        });
-      });
-    });
+    }).catch(function () { /* Keep the original if translation fails or the overlay closes. */ });
   }
 
   function refreshGameNews(force) {
@@ -1921,7 +2100,7 @@
   api.on('browser:loading-surface', updateLoadingSurface);
   api.on('browser:error', function (message) { setRuntime(message || t('loadFailed'), true); });
   api.on('sidebar:state', function (state) { applySidebarState(!!state.collapsed, false); });
-  api.on('native-overlay:closed', function () { currentGameNewsUrl = ''; });
+  api.on('native-overlay:closed', function () { currentGameNewsUrl = ''; currentNewsOverlay = null; });
   api.on('telemetry:state', renderTelemetryState);
   api.on('update:state', updateUpdateState);
   api.on('update:prompt', showUpdatePrompt);
@@ -1934,6 +2113,7 @@
   var configTask = api.invoke('config:get');
   installAppearanceSettings(configTask);
   installProxySettings(configTask);
+  installTranslationSettings(configTask);
   configTask.then(function (config) {
     storageStatus = config.storage;
     if (config.desktop) {
@@ -1960,6 +2140,10 @@
       byId('about-author').textContent = config.app.author;
     }
     renderTelemetryState(config.telemetry);
+    // The news request starts in parallel with config:get. Re-render once the
+    // saved translation preference arrives so auto-translation is not lost on
+    // a fast first launch.
+    if (gameNewsState && translationSettings) renderGameNews(gameNewsState);
   }).catch(function (error) { setRuntime(errorText(error), true); });
   api.invoke('update:state').then(updateUpdateState);
   refreshVault();

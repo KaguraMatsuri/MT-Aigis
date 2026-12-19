@@ -3,7 +3,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
-const { recognizeGameText } = require('../lib/game-ocr');
+const { recognizeGameText, recognizeLocalGameText } = require('../lib/game-ocr');
 
 const posix = { skip: process.platform === 'win32' };
 
@@ -65,4 +65,38 @@ test('cancels before and during recognition and never forwards child diagnostics
   await assert.rejects(recognizeGameText(image, { ...options, signal: controller.signal }), { name: 'AbortError' });
   const failing = helper(t, 'echo private >&2\nexit 1');
   await assert.rejects(recognizeGameText(image, { ...options, executable: failing }), { message: 'OCR_FAILED' });
+});
+
+test('the local adapter checks cancellation before launching a recognizer on any desktop', async () => {
+  const signal = AbortSignal.abort();
+  await assert.rejects(recognizeLocalGameText(Buffer.from([1]), { signal }), { name: 'AbortError' });
+});
+
+test('reports unavailable engines separately from failures while processing an image', posix, async t => {
+  const image = Buffer.alloc(512 * 1024);
+  const missing = path.join(os.tmpdir(), 'mt-aigis-no-ocr', 'missing');
+  for (const [platform, executable] of [
+    ['darwin', missing],
+    ['win32', helper(t, 'exit 2')],
+    ['linux', helper(t, 'echo "Failed loading language jpn" >&2\nexit 1')],
+  ]) {
+    await assert.rejects(recognizeGameText(image, { platform, executable }), { message: 'OCR_UNAVAILABLE' });
+  }
+});
+
+test('Windows passes only a fixed system OCR command and receives UTF-8 line boxes', posix, async t => {
+  const executable = helper(t, [
+    'test "$#" = 5 && test "$1" = -NoLogo && test "$2" = -NoProfile && test "$3" = -NonInteractive && test "$4" = -Command || exit 1',
+    'case "$5" in *Windows.Media.Ocr.OcrEngine*OpenStandardInput*RecognizeAsync*) ;; *) exit 1 ;; esac',
+    'case "$5" in *private-image*|*ExecutionPolicy*) exit 1 ;; esac',
+    'test "$(/bin/cat)" = private-image || exit 1',
+    "echo '[{\"text\":\"王子\",\"x\":0,\"y\":0.5,\"width\":0.25,\"height\":0.1}]'",
+  ].join('\n'));
+  const result = await recognizeGameText(Buffer.from('private-image'), { executable, platform: 'win32' });
+  assert.equal(result.length, 1);
+  assert.equal(result[0].text, '王子');
+  assert.equal(result[0].x, 0);
+  assert.equal(result[0].y, 0.5);
+  assert.equal(result[0].width, 0.25);
+  assert.ok(Math.abs(result[0].height - 0.1) < Number.EPSILON);
 });

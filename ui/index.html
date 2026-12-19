@@ -104,6 +104,12 @@
           <input id="scroll-level" type="range" aria-labelledby="scroll-title" aria-describedby="scroll-level-label" min="1" max="5" step="1" value="5" disabled>
         </div>
 
+        <div class="screen-translation">
+          <button id="btn-translate-screen" class="control wide" type="button" data-i18n="translateScreen"
+            aria-describedby="translation-screen-message" disabled>截图翻译</button>
+          <p id="translation-screen-message" class="runtime news-status" role="status"></p>
+        </div>
+
         <section class="card game-news-card">
           <div class="card-head">
             <h2 data-i18n="gameNews">更新公告</h2>
@@ -302,6 +308,35 @@
             </div>
           </div>
           <p id="proxy-message" class="runtime" role="status"></p>
+        </form>
+
+        <form id="translation-settings" class="card" aria-labelledby="translation-title" autocomplete="off" novalidate>
+          <h2 id="translation-title" data-i18n="translationTitle">AI 翻译</h2>
+          <p class="runtime news-status" data-i18n="translationPrivacy">公告和截图中识别出的文字会发送给所选服务。截图仅在本机处理。</p>
+          <fieldset id="translation-fields" disabled>
+            <label for="translation-endpoint">
+              <span data-i18n="translationEndpoint">API 地址</span>
+              <input id="translation-endpoint" type="url" placeholder="https://example.com/v1/chat/completions" autocomplete="off" spellcheck="false">
+            </label>
+            <label for="translation-key">
+              <span data-i18n="translationKey">API 密钥</span>
+              <input id="translation-key" type="password" autocomplete="new-password" spellcheck="false">
+              <span id="translation-key-hint" data-i18n="translationKeepKey" hidden>留空保留已保存的密钥。</span>
+            </label>
+            <label for="translation-model">
+              <span data-i18n="translationModel">模型</span>
+              <input id="translation-model" type="text" autocomplete="off" spellcheck="false">
+            </label>
+            <div class="settings-row">
+              <label for="translation-auto-news" data-i18n="translationAutoNews">自动翻译公告</label>
+              <input id="translation-auto-news" type="checkbox">
+            </div>
+            <div id="translation-actions" class="form-actions hidden">
+              <button id="translation-cancel" type="button" class="control" data-i18n="cancel">取消</button>
+              <button id="translation-save" type="submit" class="control primary" data-i18n="save" disabled>保存</button>
+            </div>
+          </fieldset>
+          <p id="translation-message" class="runtime news-status" role="status"></p>
         </form>
 
         <section class="card">

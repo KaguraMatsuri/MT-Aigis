@@ -900,6 +900,10 @@ input:focus-visible {
   color: var(--danger);
 }
 
+.screen-translation {
+  margin-bottom: 12px;
+}
+
 .news-status {
   margin: 12px 0 0;
 }
@@ -1163,7 +1167,8 @@ input:focus-visible {
 }
 
 .vault-form label,
-#proxy-endpoint-fields label {
+#proxy-endpoint-fields label,
+#translation-fields > label {
   margin-bottom: 11px;
   display: grid;
   gap: 6px;
@@ -1257,7 +1262,8 @@ select {
   margin-top: 12px;
 }
 
-#proxy-endpoint-fields {
+#proxy-endpoint-fields,
+#translation-fields {
   min-width: 0;
   margin: 12px 0 0;
   padding: 0;
@@ -1438,7 +1444,7 @@ body.mini-window-page #unit-scroll-buttons button { height: 28px; }
 .clicker-key-control input { color: transparent; }
 .clicker-key-control input::selection { color: transparent; background: transparent; }
 
-#clicker-enabled, #unit-scroll-enabled {
+#clicker-enabled, #unit-scroll-enabled, #translation-auto-news {
   width: 20px;
   height: 20px;
   min-height: 20px;

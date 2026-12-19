@@ -1,0 +1,71 @@
+/* Match the captured game area even when the window changes aspect ratio. */
+#translation-frame {
+  display: none;
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: min(100vw, 100vh * var(--image-aspect));
+  height: min(100vh, 100vw / var(--image-aspect));
+  container-type: size;
+}
+
+.update-dialog[data-kind="game-translation"] {
+  width: 100vw;
+  height: 100vh;
+  max-width: none;
+  max-height: none;
+  overflow: hidden;
+  background: var(--game-fill);
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  animation: none;
+}
+
+[data-kind="game-translation"] .update-dialog-head,
+[data-kind="game-translation"] .update-notes {
+  display: none;
+}
+
+[data-kind="game-translation"] #translation-frame {
+  display: block;
+}
+
+#translation-image {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+#translation-lines > div {
+  position: absolute;
+  display: grid;
+  align-content: safe center;
+  padding-inline: 0.25em;
+  overflow: auto;
+  scrollbar-width: thin;
+  border-radius: 0.25em;
+  background: var(--surface);
+  color: var(--text);
+  font-size: clamp(11px, min(2.2cqw, var(--text-size)), 24px);
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+[data-kind="game-translation"] .update-dialog-actions {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  display: block;
+  padding: 0;
+}
+
+[data-kind="game-translation"] .update-dialog-actions .control {
+  min-height: 32px;
+  padding-inline: 12px;
+  box-shadow: var(--frame-control-shadow);
+}
