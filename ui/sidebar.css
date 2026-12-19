@@ -573,6 +573,25 @@ body.mini-window-page #chrome-bar .volume-control input[type="range"] {
   body.mini-window-page #mini-volume-slot output {
     display: none;
   }
+
+  body.mini-window-page #chrome-bar:has(#unit-scroll-buttons:not([hidden])) {
+    column-gap: 4px;
+  }
+
+  body.mini-window-page #chrome-bar:has(#unit-scroll-buttons:not([hidden])) .mini-window-controls { min-width: 92px; }
+  body[data-native-frame].mini-window-page #chrome-bar:has(#unit-scroll-buttons:not([hidden])) .mini-window-controls { min-width: 60px; }
+
+  body[data-native-frame].mini-window-page #chrome-bar:has(#unit-scroll-buttons:not([hidden])) #mini-volume-slot .volume-control {
+    flex-direction: column;
+    justify-content: center;
+    gap: 0;
+    font-size: 11px;
+  }
+
+  body[data-native-frame].mini-window-page #chrome-bar:has(#unit-scroll-buttons:not([hidden])) #mini-volume-slot input[type="range"] {
+    width: 100%;
+    flex: none;
+  }
 }
 
 @media (max-width: 460px) {
@@ -1296,6 +1315,19 @@ select {
   width: 100%;
 }
 
+.game-actions:has(#unit-scroll-buttons:not([hidden])) .mute-toggle,
+.game-actions:has(#unit-scroll-buttons:not([hidden])) .volume-control {
+  font-size: clamp(10px, 5vw - 22px, 13px);
+}
+
+.game-actions:has(#unit-scroll-buttons:not([hidden])) .mute-toggle {
+  padding-inline: clamp(1px, 10vw - 65px, 10px);
+}
+
+.game-actions:has(#unit-scroll-buttons:not([hidden])) #story-skip-key {
+  padding-inline: clamp(1px, 5vw - 35px, 5px);
+}
+
 body.sidebar-collapsed .game-actions {
   right: var(--sidebar-collapsed-width);
   /* Let the sidebar clear the buttons before giving the slider more room. */
@@ -1326,7 +1358,40 @@ body.sidebar-collapsed .game-actions .volume-control {
 .volume-control input[type="range"] { width: 100px; margin: 0; }
 .volume-control output { width: 4ch; text-align: right; font-variant-numeric: tabular-nums; }
 
-.clicker-cps-control { margin: 12px 0 0; }
+.clicker-cps-control, .unit-bindings { margin: 12px 0 0; }
+.unit-bindings label > [aria-hidden] {
+  display: inline-block;
+  vertical-align: middle;
+  font-size: 20px;
+  line-height: 1;
+}
+
+#unit-scroll-buttons:not([hidden]) {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+  -webkit-app-region: no-drag;
+}
+
+#unit-scroll-buttons button {
+  width: clamp(20px, 4vw - 6px, 34px);
+  height: 34px;
+  font-size: 22px;
+  line-height: 1;
+  background: var(--surface);
+  border-color: var(--line);
+  touch-action: none;
+}
+
+#unit-scroll-buttons button:enabled:hover { background: var(--surface-hover); }
+#unit-scroll-buttons button:active,
+#unit-scroll-buttons button.clicker-held {
+  color: var(--surface);
+  background: var(--accent);
+}
+
+body.mini-window-page #unit-scroll-buttons button { height: 28px; }
 .clicker-cps-control output { color: var(--muted); font-size: 10px; }
 
 #clicker-setting-label,
@@ -1365,10 +1430,10 @@ body.sidebar-collapsed .game-actions .volume-control {
   left: 10px;
   transform: translateY(-50%);
 }
-#clicker-key { color: transparent; }
-#clicker-key::selection { color: transparent; background: transparent; }
+.clicker-key-control input { color: transparent; }
+.clicker-key-control input::selection { color: transparent; background: transparent; }
 
-#clicker-enabled {
+#clicker-enabled, #unit-scroll-enabled {
   width: 20px;
   height: 20px;
   min-height: 20px;

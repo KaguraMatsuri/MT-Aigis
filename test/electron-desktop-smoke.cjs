@@ -87,7 +87,12 @@ async function smoke() {
   }
   assert.equal(config.view.scrollMode, mac ? 'adjusted' : 'system');
   assert.equal(config.view.darkFullscreen, true);
+  assert.deepEqual(config.unitScroll, { enabled: true, leftKeyCode: 'KeyA', rightKeyCode: 'KeyD' });
   await until(() => run("!document.getElementById('scroll-mode').disabled"));
+  assert.equal(await run("document.getElementById('unit-scroll-label').textContent"), '角色选择优化');
+  assert.equal(await run("document.getElementById('unit-scroll-enabled').checked"), true);
+  assert.equal(await run("document.getElementById('btn-unit-left').disabled"), true);
+  assert.equal(await run("document.getElementById('btn-unit-right').disabled"), true);
   assert.equal(await run("document.body.hasAttribute('data-native-frame')"), !mac);
   assert.equal(await run("document.getElementById('btn-mini-window').hidden"), !config.desktop.miniWindow);
   assert.equal(await run("document.getElementById('scroll-mode').type"), 'checkbox');
@@ -157,8 +162,22 @@ async function smoke() {
     assert.equal(await run("document.getElementById('dark-fullscreen-toggle').checked"), true);
     assert.equal(await run("getComputedStyle(document.getElementById('page-settings')).animationName"), 'none');
     assert.equal(await run("getComputedStyle(document.getElementById('sidebar')).transitionDuration"), '0s');
+    for (const enabled of [false, true]) {
+      await run("document.getElementById('unit-scroll-enabled').click()");
+      await until(() => run(`document.getElementById('unit-scroll-buttons').hidden === ${!enabled}`));
+      assert.equal((await run("window.mtAigis.invoke('config:get')")).unitScroll.enabled, enabled);
+    }
+    const bind = code => run(`window.mtAigis.invoke('unit-scroll:settings', {leftKeyCode: '${code}'})`);
+    assert.deepEqual(await bind('KeyD'), config.unitScroll);
+    assert.deepEqual(await bind(config.clicker.keyCode), config.unitScroll);
+    assert.equal((await bind('KeyQ')).leftKeyCode, 'KeyQ');
+    assert.equal((await run("window.mtAigis.invoke('config:get')")).unitScroll.leftKeyCode, 'KeyQ');
+    assert.deepEqual(await bind('KeyA'), config.unitScroll);
 
-    for (const width of [640, 768, 800]) {
+    // The longest supported story binding must still fit beside both arrows.
+    await run("window.mtAigis.invoke('clicker:settings', {keyCode: 'F12'})");
+    await until(() => run("document.getElementById('story-skip-key').textContent === 'F12'"));
+    for (const width of [640, 700, 768, 800]) {
       await debuggerSession.sendCommand('Emulation.setDeviceMetricsOverride', {
         width, height: 620, deviceScaleFactor: 1, mobile: false,
       });
@@ -170,17 +189,20 @@ async function smoke() {
         const fits = await run(`document.fonts.ready.then(() => {
           const rect = id => document.getElementById(id).getBoundingClientRect();
           const mute = rect('btn-mute'), skip = rect('btn-story-skip'), slider = rect('game-volume');
+          const left = rect('btn-unit-left'), right = rect('btn-unit-right');
           const volume = document.querySelector('.game-actions .volume-control').getBoundingClientRect();
           const labelsFit = Array.from(document.querySelectorAll('.game-actions button')).every(
             button => button.scrollHeight <= button.clientHeight && button.scrollWidth <= button.clientWidth
           );
-          return labelsFit && mute.right <= skip.left && skip.width > 0 && skip.right <= volume.left &&
+          return labelsFit && mute.right <= skip.left && skip.width > 0 && skip.right <= left.left &&
+            left.width > 0 && right.width > 0 && left.right <= right.left && right.right <= volume.left &&
             slider.width > 0 && rect('game-volume-value').right <= rect('sidebar').left;
         })`);
         assert.equal(fits, true, `${language} ${width}px`);
       }
     }
     await debuggerSession.sendCommand('Emulation.clearDeviceMetricsOverride');
+    await run(`window.mtAigis.invoke('clicker:settings', {keyCode: ${JSON.stringify(config.clicker.keyCode)}})`);
     for (const enabled of [false, true]) {
       await run("document.getElementById('clicker-enabled').click()");
       await until(async () => (await run("window.mtAigis.invoke('config:get')")).clicker.enabled === enabled);

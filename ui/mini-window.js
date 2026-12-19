@@ -9,6 +9,7 @@
   const volumeControls = volume.closest('.volume-control');
   const regularVolumeSlot = volumeControls.parentElement;
   const miniVolumeSlot = document.getElementById('mini-volume-slot');
+  const unitButtons = document.getElementById('unit-scroll-buttons');
   let opacityFrame = 0;
   let draggingOpacity = false;
   let miniState = null;
@@ -26,6 +27,8 @@
   function applyMode(state) {
     const volumeSlot = state ? miniVolumeSlot : regularVolumeSlot;
     if (volumeControls.parentElement !== volumeSlot) volumeSlot.append(volumeControls);
+    const anchor = state ? miniVolumeSlot : volumeControls;
+    if (unitButtons.nextElementSibling !== anchor) anchor.before(unitButtons);
     miniState = state;
     document.body.classList.toggle('mini-window-page', !!state);
     if (opacityFrame) cancelAnimationFrame(opacityFrame);

@@ -67,6 +67,7 @@ function native(options = {}, driver) {
   };
   const window = {
     isDestroyed() { return false; }, isFocused() { return focused; }, getContentSize() { return [1320, 760]; },
+    isVisible() { return true; }, isMinimized() { return false; },
     contentView: { addChildView() {} }, webContents: { id: 1, focus() {}, isFocused() { return hostFocused; } },
   };
   const overlay = {
@@ -78,6 +79,7 @@ function native(options = {}, driver) {
   };
   const view = { webContents: {
     isDestroyed() { return false; }, isFocused() { return viewFocused; },
+    getURL() { return rootFrame.url; },
     focusedFrame: rootFrame, mainFrame: rootFrame,
   } };
   const frame = {
@@ -103,6 +105,7 @@ function native(options = {}, driver) {
     URL, AbortController, defaultConfig,
     AUTHOR_NAME: 'fixture',
     mainWindow: window, miniWindowMode: null, gameView: view, currentConfig: defaultConfig(),
+    unitScrollHold: null, isWindowControlSender: event => event.sender.id === window.webContents.id,
     gameContentReady: true, gameContentEpoch: 0, gameViewLoadingMasked: false,
     gameViewFallbackHidden: false, updateProgressFallback: false, overlayState: null, overlayView: overlay, gameClickerSource: clicker,
     clickerFrames: new Map(), clickerPointerHeld: false, clickerKeyHeld: false, clickerKeyActive: false, clickerKeySequence: 0,
@@ -236,6 +239,93 @@ async function integratedClicker() {
   n.context.gameView.webContents.focusedFrame = n.frame;
   return { n, driver, u: ui(n) };
 }
+
+test('unit shortcuts preserve old bindings and only accept distinct, validated settings from the client', async () => {
+  const n = native();
+  const defaults = defaultConfig().unitScroll;
+  const keys = [...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'].map(c => 'Key' + c);
+  for (const keyCode of keys) {
+    const config = n.context.normalizeConfig({ clicker: { keyCode } });
+    assert.equal(config.clicker.keyCode, keyCode);
+    assert.equal(config.unitScroll.leftKeyCode, keyCode === 'KeyA' ? null : 'KeyA');
+    assert.equal(config.unitScroll.rightKeyCode, keyCode === 'KeyD' ? null : 'KeyD');
+    assert.deepEqual(n.context.normalizeConfig(config).unitScroll, config.unitScroll);
+    config.clicker.keyCode = 'KeyB';
+    assert.deepEqual(n.context.normalizeConfig(config).unitScroll, config.unitScroll);
+  }
+  for (const bad of [null, [], { enabled: 0 }, { leftKeyCode: 'Ctrl+A' }, { x: 2 }, { rightKeyCode: 'F13' }]) {
+    assert.equal(await n.invoke('unit-scroll:settings', bad), null);
+  }
+  assert.equal(await n.invoke('unit-scroll:settings', { enabled: false }, 2), null);
+  for (const leftKeyCode of ['KeyD', 'KeyB']) {
+    assert.deepEqual(await n.invoke('unit-scroll:settings', { leftKeyCode }), defaults);
+  }
+  assert.equal(n.saved.length, 0);
+  await n.invoke('unit-scroll:settings', { leftKeyCode: 'Digit1', rightKeyCode: 'F8' });
+  assert.equal(n.saved.at(-1).unitScroll.leftKeyCode, 'Digit1');
+  n.failSave(true);
+  assert.throws(() => n.invoke('unit-scroll:settings', { enabled: false }), /fixture save failure/);
+  assert.equal(n.context.currentConfig.unitScroll.enabled, true);
+});
+
+test('unit holds use only the active game, release on overlays and reject stale keydowns and foreign IPC', async () => {
+  const { n, driver } = await integratedClicker();
+  const key = (code, type = 'keyDown', extra) => n.context.handleUnitScrollKey({ code, type, ...extra });
+  for (const flag of ['control', 'alt', 'shift', 'meta', 'isAutoRepeat', 'isComposing']) key('KeyA', 'keyDown', { [flag]: true });
+  await n.invoke('unit-scroll:hold', -1, 2);
+  await n.invoke('unit-scroll:hold', '1');
+  assert.equal(driver.events.length, 0);
+  key('KeyA');
+  assert.ok(driver.events.at(-1).clientX < 48);
+  key('KeyD');
+  key('KeyA', 'keyUp');
+  await n.turn();
+  assert.ok(driver.events.at(-1).clientX > 912);
+  assert.equal(n.context.unitScrollHold.direction, 1);
+  key('KeyD', 'keyUp');
+  assert.equal(driver.pending, 0);
+  assert.equal(driver.events.at(-1).clientX, 480);
+  await n.invoke('unit-scroll:hold', 1);
+  assert.equal(driver.pending, 1);
+  await n.context.showOverlay({ kind: 'game-news' });
+  key('KeyD');
+  assert.equal(driver.pending, 0);
+  n.context.closeOverlay();
+  n.context.gameView.webContents.focusedFrame = n.rootFrame;
+  const delayed = deferred();
+  n.waitEditing(delayed.promise);
+  key('KeyA');
+  key('KeyA', 'keyUp');
+  const count = driver.events.length;
+  delayed.resolve(false);
+  await n.turn();
+  assert.equal(driver.events.length, count);
+  await n.invoke('unit-scroll:hold', -1);
+  await n.invoke('unit-scroll:settings', { enabled: false });
+  await n.invoke('unit-scroll:hold', 1);
+  assert.equal(driver.pending, 0);
+  assert.equal(driver.downs.length, 0);
+});
+
+test('unit feedback follows internal frame stops and ignores unrelated focus targets', async () => {
+  const { n, driver } = await integratedClicker();
+  const key = () => n.context.handleUnitScrollKey({ code: 'KeyA', type: 'keyDown' });
+  const container = { ...n.rootFrame, url: 'https://osapi.games.dmm.com/gadgets/ifr' };
+  n.context.gameView.webContents.focusedFrame = { ...container, url: 'https://example.org/' };
+  key();
+  await n.turn();
+  assert.equal(driver.pending, 0);
+  n.context.gameView.webContents.focusedFrame = container;
+  key();
+  await n.turn();
+  assert.equal(driver.pending, 1);
+  driver.emit('blur');
+  await n.turn();
+  assert.equal(driver.pending, 0);
+  assert.equal(n.context.unitScrollHold, null);
+  assert.equal(n.messages.at(-1).channel, 'unit-scroll:state');
+  assert.equal(n.messages.at(-1).state, 0);
+});
 
 test('releases host keyboard feedback when the game frame blurs, edits, resizes or hides while its owner window stays focused', async () => {
   for (const reason of ['blur', 'editor', 'resize', 'hidden']) {
@@ -500,6 +590,8 @@ test('ignores game key forwarding while the client owns focus, including delayed
 
 test('validates and persists bindings while retaining legacy defaults and updating the warning title', async () => {
   const n = native(); await n.ready();
+  assert.equal((await n.invoke('clicker:settings', { keyCode: 'KeyA' })).keyCode, 'KeyB');
+  assert.equal((await n.invoke('unit-scroll:settings', { leftKeyCode: 'KeyQ' })).leftKeyCode, 'KeyQ');
   for (const keyCode of ['KeyA', 'KeyZ', 'Digit0', 'Digit9', 'F1', 'F12']) {
     assert.equal((await n.invoke('clicker:settings', { keyCode })).keyCode, keyCode);
   }

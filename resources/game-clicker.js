@@ -10,6 +10,7 @@
   let firstUseRequested = false, firstUseResolve = null, disposed = false;
   let keyboardReleaseResolve = null;
   let keysInstalled = false;
+  let unitHover = null, dragging = false;
 
   function canvas() {
     const surface = typeof Module !== 'undefined' && Module && Module.canvas;
@@ -30,6 +31,47 @@
     }));
   }
 
+  // The parent frame handles zoom, letterboxing and DPI. MouseEvent uses this
+  // frame's CSS pixels, not the canvas backing resolution or desktop pixels.
+  function stopUnitScroll() {
+    const hover = unitHover;
+    if (!hover) return;
+    unitHover = null;
+    clearTimeout(hover.timer);
+    hover.release();
+    if (hover.target === canvas() && !dragging) send(hover.target, 'mousemove', hover.rest, 0);
+  }
+
+  function moveToUnitEdge() {
+    const hover = unitHover;
+    if (!hover) return;
+    if (!active || disposed || dragging || pressed || document.visibilityState === 'hidden' ||
+        editable(document.activeElement) || hover.target !== canvas() ||
+        document.elementFromPoint(hover.point.x, hover.point.y) !== hover.target) {
+      stopUnitScroll();
+      return;
+    }
+    send(hover.target, 'mousemove', hover.point, 0);
+    if (unitHover === hover) hover.timer = setTimeout(moveToUnitEdge, 50);
+  }
+
+  function setUnitScroll(direction) {
+    stopUnitScroll();
+    if ((direction !== 1 && direction !== -1) || !active || disposed || dragging || pressed || timer !== null) return false;
+    const target = canvas();
+    const rect = target && target.getBoundingClientRect();
+    if (!rect || !(rect.width > 0 && rect.height > 0)) return false;
+    const x = rect.left + rect.width * (direction < 0 ? 0.01 : 0.99);
+    const y = rect.top + rect.height * (590 / 640);
+    if (![x, y].every(Number.isFinite) || document.elementFromPoint(x, y) !== target ||
+        document.visibilityState === 'hidden' || editable(document.activeElement)) return false;
+    const { promise, resolve } = Promise.withResolvers();
+    unitHover = { target, point: { x, y }, rest: { x: rect.left + rect.width / 2, y },
+      timer: null, released: promise, release: resolve };
+    moveToUnitEdge();
+    return !!unitHover;
+  }
+
   function releasePress() {
     const press = pressed;
     pressed = null;
@@ -44,6 +86,7 @@
   }
 
   function stop() {
+    stopUnitScroll();
     keyboardHeld = externalKeyboardHeld = pointerHeld = keyDown = false;
     stopLoop();
     resolveKeyboardRelease(true);
@@ -92,6 +135,7 @@
 
   function startLoop() {
     if (timer !== null || pressed || !canRun()) return;
+    stopUnitScroll();
     const target = canvas(), rect = target && target.getBoundingClientRect();
     if (!rect || !Number.isFinite(rect.width) || !Number.isFinite(rect.height) ||
       rect.width <= 0 || rect.height <= 0) { stop(); return; }
@@ -145,7 +189,17 @@
     keysInstalled = enabled;
   }
 
+  window.addEventListener('mousedown', event => {
+    if (!event.isTrusted) return;
+    dragging = true;
+    stopUnitScroll();
+  }, true);
+  window.addEventListener('mouseup', event => {
+    if (event.isTrusted) dragging = !!event.buttons;
+  }, true);
   window.addEventListener('blur', () => {
+    dragging = false;
+    stopUnitScroll();
     keyDown = keyboardHeld = externalKeyboardHeld = false;
     if (!pointerHeld) stopLoop();
     resolveKeyboardRelease(true);
@@ -162,6 +216,8 @@
   });
 
   window.__MT_AIGIS_CLICKER__ = {
+    setUnitScroll,
+    waitForUnitScrollRelease() { return unitHover?.released || Promise.resolve(); },
     configure(options) {
       const previousAcknowledged = acknowledged;
       const previousKeyCode = keyCode;

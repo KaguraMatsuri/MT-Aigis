@@ -230,6 +230,19 @@
         </section>
 
         <section class="card">
+          <div class="settings-row">
+            <label id="unit-scroll-label" for="unit-scroll-enabled">角色选择优化</label>
+            <input id="unit-scroll-enabled" type="checkbox" checked disabled>
+          </div>
+          <div class="scroll-control unit-bindings">
+            <label for="unit-left-key"><span aria-hidden="true">‹</span> <span data-i18n="clickerBinding">绑定的按键</span></label>
+            <span class="clicker-key-control"><kbd id="unit-left-cap" class="clicker-keycap" aria-hidden="true">A</kbd><input id="unit-left-key" type="text" value="A" readonly autocomplete="off" spellcheck="false" disabled></span>
+            <label for="unit-right-key"><span aria-hidden="true">›</span> <span data-i18n="clickerBinding">绑定的按键</span></label>
+            <span class="clicker-key-control"><kbd id="unit-right-cap" class="clicker-keycap" aria-hidden="true">D</kbd><input id="unit-right-key" type="text" value="D" readonly autocomplete="off" spellcheck="false" disabled></span>
+          </div>
+        </section>
+
+        <section class="card">
           <div class="card-head">
             <h2 data-i18n="telemetryTitle">使用人数</h2>
             <button id="btn-telemetry-toggle" class="link-button" type="button" aria-pressed="false" data-i18n="telemetryJoin">参与</button>
@@ -325,6 +338,10 @@
       <span id="mute-label" data-i18n="unmuted">静音游戏</span>
     </button>
     <button id="btn-story-skip" class="mute-toggle" type="button" title="跳过剧情[B]" aria-label="跳过剧情[B]" aria-keyshortcuts="B" hidden disabled><span data-i18n="clickerLabel">跳过剧情</span><kbd id="story-skip-key" class="clicker-keycap" aria-hidden="true">B</kbd></button>
+    <div id="unit-scroll-buttons" role="group" aria-labelledby="unit-scroll-label" hidden>
+      <button id="btn-unit-left" class="titlebar-icon-button" type="button" disabled>‹</button>
+      <button id="btn-unit-right" class="titlebar-icon-button" type="button" disabled>›</button>
+    </div>
     <div class="volume-control">
       <label for="game-volume" data-i18n="volume">音量</label>
       <input id="game-volume" type="range" min="0" max="100" step="1" value="100">

@@ -372,6 +372,7 @@ let clickerPointerHeld = false;
 let clickerKeyHeld = false;
 let clickerKeyActive = false;
 let clickerKeySequence = 0;
+let unitScrollHold = null;
 let clickerWarningTask = null;
 let clickerWarningAbort = null;
 let clickerWarningRespond = null;
@@ -1295,9 +1296,11 @@ function createWindow() {
     syncGameClicker();
   });
   mainWindow.on('hide', () => {
+    stopUnitScroll();
     if (miniWindowMode) stopGameClicker();
   });
   mainWindow.on('minimize', () => {
+    stopUnitScroll();
     if (miniWindowMode) stopGameClicker();
   });
   for (const eventName of [
@@ -1648,8 +1651,15 @@ function createGameView() {
     .catch(() => {});
 
   attachNavigationHandlers();
-  gameView.webContents.on('blur', () => releaseGameClickerKey());
+  gameView.webContents.on('blur', () => {
+    stopUnitScroll('game');
+    releaseGameClickerKey();
+  });
+  gameView.webContents.on('before-mouse-event', (_event, mouse) => {
+    if (mouse.type === 'mouseDown') stopUnitScroll();
+  });
   gameView.webContents.on('before-input-event', (event, input) => {
+    handleUnitScrollKey(input);
     handleGameClickerKey(input);
     if (IS_MAC) forwardNativeEditShortcut(gameView.webContents, event, input);
     handleBeforeInputEvent(event, input);
@@ -1813,6 +1823,18 @@ function normalizeConfig(rawConfig) {
   const source = rawConfig || {};
   const clicker = source.clicker || {};
   const cps = Number(clicker.cps);
+  const storyKey = isClickerKeyCode(clicker.keyCode) ? clicker.keyCode : base.clicker.keyCode;
+  const unitScroll = source.unitScroll || {};
+  // Earlier versions allowed either A or D as the story shortcut. Keep that binding.
+  const reserved = new Set([storyKey]);
+  function unitKey(field) {
+    const code = unitScroll[field];
+    if (code === null) return null;
+    const key = isClickerKeyCode(code) ? code : base.unitScroll[field];
+    if (reserved.has(key)) return null;
+    reserved.add(key);
+    return key;
+  }
   const cleanSource = { ...source };
   delete cleanSource.launchUrl;
   delete cleanSource.storage;
@@ -1848,8 +1870,13 @@ function normalizeConfig(rawConfig) {
     clicker: {
       enabled: clicker.enabled !== false,
       cps: Number.isFinite(cps) ? Math.max(1, Math.min(10, Math.round(cps))) : 10,
-      keyCode: isClickerKeyCode(clicker.keyCode) ? clicker.keyCode : base.clicker.keyCode,
+      keyCode: storyKey,
       acknowledged: clicker.acknowledged === true,
+    },
+    unitScroll: {
+      enabled: unitScroll.enabled !== false,
+      leftKeyCode: unitKey('leftKeyCode'),
+      rightKeyCode: unitKey('rightKeyCode'),
     },
     telemetry: {
       ...base.telemetry,
@@ -2429,6 +2456,7 @@ function getPublicConfig() {
     storage: store.getStatus(),
     desktop: DESKTOP,
     clicker: getPublicClickerState(),
+    unitScroll: currentConfig.unitScroll,
     telemetry: getPublicTelemetryState(),
     app: {
       version: APP_DISPLAY_VERSION,
@@ -2739,6 +2767,88 @@ function watchClickerKeyboardRelease(entry, sequence) {
   });
 }
 
+function frameIsEditing(frame) {
+  return frame.executeJavaScript(`(() => {
+    const element = document.activeElement;
+    return !!element && (element.isContentEditable ||
+      /^(INPUT|TEXTAREA|SELECT)$/.test(element.tagName) ||
+      !!element.closest('[contenteditable="true"]'));
+  })()`);
+}
+
+function stopUnitScroll(source) {
+  const hold = unitScrollHold;
+  if (!hold || (source && source !== hold.source)) return;
+  unitScrollHold = null;
+  if (hold.entry && validClickerFrame(hold.entry)) {
+    hold.entry.frame.executeJavaScript('window.__MT_AIGIS_CLICKER__?.setUnitScroll(0)').catch(() => {});
+  }
+  sendToRenderer('unit-scroll:state', 0);
+}
+
+function unitScrollAvailable() {
+  return currentConfig.unitScroll.enabled && !clickerKeyHeld && !clickerPointerHeld &&
+    clickerAvailable() && mainWindow.isVisible() && !mainWindow.isMinimized() &&
+    isGameUrl(gameView.webContents.mainFrame.url);
+}
+
+async function startUnitScroll(direction, source) {
+  if (!unitScrollAvailable()) return;
+  const contents = gameView.webContents;
+  const frame = contents.focusedFrame || contents.mainFrame;
+  if (source === 'game' && (!contents.isFocused() || frame.isDestroyed() ||
+    !(isPlayableGameFrame(frame.url) || isGameLayoutContainerFrame(frame.url) || frame === contents.mainFrame))) return;
+  const entry = clickerFrames.get(frame) || [...clickerFrames.values()].find(validClickerFrame);
+  if (!entry || !validClickerFrame(entry)) return;
+  stopUnitScroll();
+  const hold = { source, direction };
+  unitScrollHold = hold;
+  try {
+    // A release or focus change may win the race with the outer frame's input check.
+    if (source === 'game' && frame !== entry.frame && await frameIsEditing(frame)) {
+      if (unitScrollHold === hold) stopUnitScroll();
+      return;
+    }
+    if (unitScrollHold !== hold) return;
+    if (!validClickerFrame(entry) || !unitScrollAvailable() ||
+      (source === 'game' && (!contents.isFocused() || (contents.focusedFrame || contents.mainFrame) !== frame))) {
+      stopUnitScroll();
+      return;
+    }
+    hold.entry = entry;
+    const started = await entry.frame.executeJavaScript(`window.__MT_AIGIS_CLICKER__?.setUnitScroll(${direction})`);
+    if (unitScrollHold !== hold) return;
+    if (!started) return stopUnitScroll();
+    sendToRenderer('unit-scroll:state', direction);
+    // A child frame may lose focus, get covered or disappear before the host sees a keyup.
+    const clearIfCurrent = () => {
+      if (unitScrollHold !== hold) return;
+      unitScrollHold = null;
+      sendToRenderer('unit-scroll:state', 0);
+    };
+    entry.frame.executeJavaScript('window.__MT_AIGIS_CLICKER__?.waitForUnitScrollRelease()')
+      .then(clearIfCurrent, clearIfCurrent);
+  } catch (error) {
+    if (unitScrollHold !== hold) return;
+    stopUnitScroll();
+    if (validClickerFrame(entry)) sendToRenderer('browser:error', error.message || String(error));
+  }
+}
+
+function handleUnitScrollKey(input) {
+  const settings = currentConfig.unitScroll;
+  if (!settings.enabled || !input) return;
+  const key = clickerInputCode(input);
+  const direction = key === settings.leftKeyCode ? -1 : key === settings.rightKeyCode ? 1 : 0;
+  if (!direction) return;
+  if (input.type === 'keyUp') {
+    if (unitScrollHold?.direction === direction) stopUnitScroll('game');
+  } else if (input.type === 'keyDown' && !input.isAutoRepeat && !input.isComposing &&
+    !input.control && !input.meta && !input.alt && !input.shift) {
+    startUnitScroll(direction, 'game');
+  }
+}
+
 function handleGameClickerKey(input) {
   if (!input || clickerInputCode(input) !== currentConfig.clicker.keyCode) return;
   if (input.type === 'keyUp') { releaseGameClickerKey(); return; }
@@ -2752,15 +2862,11 @@ function handleGameClickerKey(input) {
   const frameUrl = frame.url;
   if (!isPlayableGameFrame(frameUrl) && !isGameContainerFrame(frameUrl) &&
     !(frame === view.webContents.mainFrame && isGameUrl(frameUrl))) return;
+  stopUnitScroll();
   clickerKeyHeld = true;
   const sequence = ++clickerKeySequence;
   if (isPlayableGameFrame(frameUrl)) watchClickerKeyboardRelease(clickerFrames.get(frame), sequence);
-  frame.executeJavaScript(`(() => {
-    const element = document.activeElement;
-    return !!element && (element.isContentEditable ||
-      /^(INPUT|TEXTAREA|SELECT)$/.test(element.tagName) ||
-      !!element.closest('[contenteditable="true"]'));
-  })()`).then(async (editing) => {
+  frameIsEditing(frame).then(async (editing) => {
     if (sequence !== clickerKeySequence || !clickerKeyHeld) return;
     if (editing || mainWindow !== window || gameView !== view || gameContentEpoch !== epoch ||
       view.webContents.isDestroyed() || frame.isDestroyed() || frame.url !== frameUrl ||
@@ -2787,6 +2893,7 @@ function handleGameClickerKey(input) {
 }
 
 function stopGameClicker(force = false) {
+  stopUnitScroll();
   if (force !== true && !clickerPointerHeld && !clickerKeyHeld) return;
   const hadHold = clickerPointerHeld || clickerKeyHeld;
   clickerPointerHeld = clickerKeyHeld = clickerKeyActive = false;
@@ -3601,6 +3708,9 @@ ipcMain.handle('clicker:settings', async (event, settings) => {
     (Object.hasOwn(settings, 'enabled') && typeof settings.enabled !== 'boolean') ||
     (Object.hasOwn(settings, 'cps') && !Number.isFinite(settings.cps)) ||
     (Object.hasOwn(settings, 'keyCode') && !isClickerKeyCode(settings.keyCode))) return null;
+  if (settings.keyCode && [currentConfig.unitScroll.leftKeyCode, currentConfig.unitScroll.rightKeyCode].includes(settings.keyCode)) {
+    return getPublicClickerState();
+  }
   const previousKey = currentConfig.clicker.keyCode;
   currentConfig.clicker = normalizeConfig({
     ...currentConfig, clicker: { ...currentConfig.clicker, enabled: settings.enabled ?? currentConfig.clicker.enabled,
@@ -3624,12 +3734,36 @@ ipcMain.handle('clicker:hold', async (event, held) => {
   } else {
     if (!currentConfig.clicker.enabled || !clickerAvailable()) return getPublicClickerState();
     if (!currentConfig.clicker.acknowledged) return confirmClickerUse();
+    stopUnitScroll();
     clickerPointerHeld = true;
   }
   await Promise.all([...clickerFrames.values()].filter(validClickerFrame).map(entry =>
     entry.frame.executeJavaScript(`window.__MT_AIGIS_CLICKER__?.setPointerHeld(${clickerPointerHeld})`).catch(() => {})
   ));
   return getPublicClickerState();
+});
+
+ipcMain.handle('unit-scroll:settings', (event, settings) => {
+  if (!isWindowControlSender(event) || !settings || typeof settings !== 'object' || Array.isArray(settings)) return null;
+  const previous = currentConfig.unitScroll;
+  const next = { ...previous };
+  for (const [field, value] of Object.entries(settings)) {
+    if (field === 'enabled' ? typeof value !== 'boolean' :
+      !['leftKeyCode', 'rightKeyCode'].includes(field) || !isClickerKeyCode(value)) return null;
+    next[field] = value;
+  }
+  const keys = [currentConfig.clicker.keyCode, next.leftKeyCode, next.rightKeyCode].filter(Boolean);
+  if (new Set(keys).size !== keys.length) return previous;
+  stopUnitScroll();
+  store.save({ ...currentConfig, unitScroll: next });
+  currentConfig.unitScroll = next;
+  return next;
+});
+
+ipcMain.handle('unit-scroll:hold', (event, direction) => {
+  if (!isWindowControlSender(event) || ![-1, 0, 1].includes(direction)) return;
+  if (!direction) return stopUnitScroll('toolbar');
+  return startUnitScroll(direction, 'toolbar');
 });
 
 ipcMain.handle('telemetry:consent', (event, allowed) => {

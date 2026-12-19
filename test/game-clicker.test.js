@@ -81,6 +81,61 @@ test('emits complete left-button clicks at five CPS inside the central circle us
   h.advance(1000); assert.equal(h.downs.length, 5);
 });
 
+test('unit scroll uses the two edges of the CSS canvas regardless of zoom, offset or backing pixels', () => {
+  const h = game({ enabled: false, acknowledged: false });
+  for (const width of [320, 480, 960, 1366, 1920, 3840]) {
+    for (const zoom of [0.7, 1, 1.25, 1.5, 2.5]) {
+      const rect = { left: 7.5 - width / 4, top: 35, width: width * zoom, height: width * zoom / 1.5 };
+      h.canvas.getBoundingClientRect = () => rect;
+      for (const direction of [-1, 1]) {
+        assert.equal(h.api.setUnitScroll(direction), true);
+        h.advance(200);
+        assert.equal(h.pending, 1);
+        const event = h.events.at(-1);
+        const x = (event.clientX - rect.left) / rect.width;
+        const y = (event.clientY - rect.top) / rect.height;
+        assert.ok(direction === -1 ? x > 0 && x < 0.05 : x > 0.95 && x < 1);
+        assert.ok(y > 0.85 && y < 1);
+        h.api.setUnitScroll(0);
+        assert.equal(h.events.at(-1).clientX, rect.left + rect.width / 2);
+        assert.equal(h.pending, 0);
+      }
+    }
+  }
+  assert.ok(h.events.every(e => e.type === 'mousemove' && e.buttons === 0));
+});
+
+test('unit scroll does not interfere with dragging, editing or story clicks and leaves no idle timer', () => {
+  for (const reason of ['blur', 'pagehide', 'resize', 'hidden', 'edit', 'covered', 'drag', 'stop']) {
+    const h = game();
+    assert.equal(h.api.setUnitScroll(-1), true);
+    if (reason === 'edit') {
+      h.document.activeElement = { tagName: 'INPUT' };
+      h.documentEvent('focusin', { target: h.document.activeElement });
+    } else if (reason === 'hidden') {
+      h.document.visibilityState = 'hidden';
+      h.documentEvent('visibilitychange');
+    } else if (reason === 'covered') {
+      h.document.elementFromPoint = () => null;
+      h.advance(60);
+    } else if (reason === 'drag') h.emit('mousedown', { buttons: 1 });
+    else if (reason === 'stop') h.api.stop();
+    else h.emit(reason);
+    const count = h.events.length;
+    h.advance(500);
+    assert.equal(h.events.length, count, reason);
+    assert.equal(h.pending, 0, reason);
+    assert.equal(h.downs.length, 0);
+    if (['hidden', 'edit', 'covered', 'drag', 'pagehide'].includes(reason)) assert.equal(h.api.setUnitScroll(1), false);
+  }
+  const h = game();
+  h.api.setUnitScroll(-1);
+  h.api.setPointerHeld(true);
+  assert.equal(h.api.setUnitScroll(1), false);
+  h.api.setPointerHeld(false);
+  assert.equal(h.pending, 0);
+});
+
 test('enforces every CPS setting, avoids catch-up batches, and bounds the scheduled work to one timer', () => {
   for (let cps = 1; cps <= 10; cps++) {
     const h = game({ cps }); h.api.setPointerHeld(true);

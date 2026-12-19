@@ -9,6 +9,7 @@ const { pathToFileURL } = require('node:url');
 
 const root = path.join(__dirname, '..');
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'mt-aigis-clicker-capture-'));
+fs.copyFileSync(path.join(root, 'ui/mini-window.js'), path.join(scratch, 'mini-window.js'));
 if (process.platform === 'darwin') app.setActivationPolicy('prohibited');
 app.on('window-all-closed', () => {});
 app.setPath('userData', scratch);
@@ -54,6 +55,8 @@ app.whenReady().then(async () => {
   await view.webContents.debugger.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true });
   await view.webContents.executeJavaScript(read('resources/game-clicker.js'));
   await view.webContents.executeJavaScript(`window.clicks = { down: 0, up: 0 };
+    window.moves = [];
+    document.getElementById('canvas').addEventListener('mousemove', e => moves.push([e.clientX, e.clientY, e.buttons]));
     document.getElementById('canvas').addEventListener('mousedown', () => clicks.down++);
     document.getElementById('canvas').addEventListener('mouseup', () => clicks.up++);`);
   const configure = () => view.webContents.executeJavaScript(`window.__MT_AIGIS_CLICKER__.configure(${JSON.stringify({ ...state, active: true })})`);
@@ -68,6 +71,14 @@ app.whenReady().then(async () => {
     return state;
   });
   ipcMain.handle('config:get', () => ({ clicker: state }));
+  const unitScroll = { enabled: true, leftKeyCode: 'KeyA', rightKeyCode: 'KeyD' };
+  ipcMain.handle('window:mini:controls', () => null);
+  ipcMain.handle('unit-scroll:settings', (_event, patch) => Object.assign(unitScroll, patch));
+  ipcMain.handle('unit-scroll:hold', async (_event, direction) => {
+    assert.ok([-1, 0, 1].includes(direction));
+    await view.webContents.executeJavaScript(`window.__MT_AIGIS_CLICKER__.setUnitScroll(${direction})`);
+    window.webContents.send('unit-scroll:state', direction);
+  });
   await window.loadFile(path.join(scratch, 'index.html'));
   window.webContents.debugger.attach('1.3');
   await window.webContents.debugger.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true });
@@ -82,6 +93,7 @@ app.whenReady().then(async () => {
     ${source.slice(start, end)}
     byId('page-game').classList.remove('active'); byId('page-settings').classList.add('active');
     installClickerControls(); renderClicker(${JSON.stringify(state)});
+    installUnitScrollControls(${JSON.stringify(unitScroll)}, false);
     api.on('clicker:state', renderClicker);
     void 0;
   `);
@@ -100,13 +112,15 @@ app.whenReady().then(async () => {
     await until(() => window.webContents.executeJavaScript(`clickerState.keyCode === '${code}'`));
     const symbol = await window.webContents.executeJavaScript(`({
       value: byId('clicker-key').value,
-      keycaps: [...document.querySelectorAll('kbd.clicker-keycap')].map(node => node.textContent),
+      keycaps: ['clicker-setting-key', 'clicker-input-key', 'story-skip-key'].map(id => byId(id).textContent),
+      unitKeys: [...document.querySelectorAll('.unit-bindings kbd.clicker-keycap')].map(node => node.textContent),
       textDisplay: getComputedStyle(byId('story-skip-key')).display,
       accessibleName: byId('btn-story-skip').getAttribute('aria-label')
     })`);
     const label = code.replace(/^(Key|Digit)/, '');
     assert.equal(symbol.value, label);
     assert.deepEqual(symbol.keycaps, [label, label, label]);
+    assert.deepEqual(symbol.unitKeys, ['A', 'D']);
     assert.equal(symbol.accessibleName, '跳过剧情[' + label + ']');
     assert.notEqual(symbol.textDisplay, 'none');
     assert.equal(await window.webContents.executeJavaScript('document.activeElement.id'), 'clicker-key');
@@ -124,6 +138,48 @@ app.whenReady().then(async () => {
     assert.deepEqual(await snapshot(), released);
     console.log(JSON.stringify({ key: code, captureClicks: 0, nextPressClicks: released.down - before.down }));
   }
+  const beforeUnits = await snapshot();
+  const run = code => window.webContents.executeJavaScript(code);
+  const moves = () => view.webContents.executeJavaScript('moves.slice()');
+  const clearMoves = () => view.webContents.executeJavaScript('moves.length = 0');
+  async function verifyHold(side, press, release) {
+    await clearMoves();
+    await press();
+    await until(async () => (await moves()).length > 1);
+    await release();
+    await until(async () => (await moves()).at(-1)?.[0] === 480);
+    const events = await moves();
+    assert.ok(events.slice(0, -1).every(([x, y, buttons]) => (side === 'left' ? x < 48 : x > 912) && y > 540 && !buttons));
+    await wait(100);
+    assert.deepEqual(await moves(), events);
+  }
+  await clearMoves();
+  await run("byId('unit-left-key').focus()");
+  await key('rawKeyDown', 'KeyQ');
+  await until(() => run("byId('unit-left-cap').textContent === 'Q'"));
+  await key('keyUp', 'KeyQ');
+  await key('rawKeyDown', 'KeyA');
+  await key('keyUp', 'KeyA');
+  assert.deepEqual(await moves(), []);
+  await verifyHold('left', () => key('rawKeyDown', 'KeyQ'), () => key('keyUp', 'KeyQ'));
+  await verifyHold('right', () => key('rawKeyDown', 'KeyD'), () => key('keyUp', 'KeyD'));
+  for (const mini of [true, false]) {
+    window.webContents.send('window:mini:state', mini ? { opacity: 100, revealOnHover: true } : null);
+    await until(() => run(`(byId('unit-scroll-buttons').parentElement.id === 'chrome-bar') === ${mini}`));
+    for (const side of ['left', 'right']) {
+      const point = await run(`(() => {
+        const rect = byId('btn-unit-${side}').getBoundingClientRect();
+        return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+      })()`);
+      const mouse = (type, at, buttons) => window.webContents.debugger.sendCommand('Input.dispatchMouseEvent',
+        { type, ...at, button: 'left', buttons, clickCount: 1 });
+      await verifyHold(side, () => mouse('mousePressed', point, 1), async () => {
+        await mouse('mouseMoved', { x: 10, y: 10 }, 1);
+        await mouse('mouseReleased', { x: 10, y: 10 }, 0);
+      });
+    }
+  }
+  assert.deepEqual(await snapshot(), beforeUnits);
   for (const theme of ['light', 'dark']) {
     nativeTheme.themeSource = theme;
     await window.webContents.executeJavaScript(`document.getAnimations().forEach(animation => {

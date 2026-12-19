@@ -1260,7 +1260,9 @@
 
   function installClickerControls() {
     var button = byId('btn-story-skip');
-    var keyInput = byId('clicker-key'), capturingKey = false, capturedKeyCode = '';
+    var capturingBinding = installKeyBinding(byId('clicker-key'), function () {
+      return byId('clicker-input-key').textContent;
+    }, releaseClickerInputs, function (code) { saveClickerSettings({ keyCode: code }); });
     button.addEventListener('pointerdown', function (event) {
       if (event.button !== 0 || button.disabled || button.hidden) return;
       event.preventDefault();
@@ -1286,7 +1288,7 @@
       if (clickerEditable(event.target)) releaseAllClickerInputs();
     });
     window.addEventListener('keydown', function (event) {
-      if (capturingKey || capturedKeyCode || !isClickerKey(event) || !event.isTrusted || event.isComposing || event.ctrlKey || event.metaKey || event.altKey ||
+      if (capturingBinding() || !isClickerKey(event) || !event.isTrusted || event.isComposing || event.ctrlKey || event.metaKey || event.altKey ||
         !clickerState || !clickerState.enabled || !clickerState.available ||
         clickerEditable(event.target) || clickerEditable(document.activeElement)) return;
       event.preventDefault();
@@ -1295,14 +1297,6 @@
       sendClickerHold();
     });
     window.addEventListener('keyup', function (event) {
-      if (capturedKeyCode && clickerInputCode(event) === capturedKeyCode) {
-        if (!event.isTrusted) return;
-        event.preventDefault();
-        event.stopPropagation();
-        capturedKeyCode = '';
-        keyInput.blur();
-        return;
-      }
       if (!isClickerKey(event) || !clickerUiKeyHeld) return;
       event.preventDefault();
       clickerUiKeyHeld = false;
@@ -1324,12 +1318,26 @@
     byId('clicker-cps').addEventListener('change', function () {
       saveClickerSettings({ cps: Number(this.value) });
     });
+  }
+
+  function installKeyBinding(keyInput, currentLabel, onFocus, save) {
+    var capturingKey = false, capturedKeyCode = '';
+    window.addEventListener('keyup', function (event) {
+      if (capturedKeyCode && clickerInputCode(event) === capturedKeyCode) {
+        if (!event.isTrusted) return;
+        event.preventDefault();
+        event.stopPropagation();
+        capturedKeyCode = '';
+        keyInput.blur();
+        return;
+      }
+    });
     function cancelKeyCapture() {
       capturingKey = false;
-      keyInput.value = (clickerState && clickerState.keyCode || 'KeyB').replace(/^(Key|Digit)/, '');
+      keyInput.value = currentLabel();
     }
     keyInput.addEventListener('focus', function () {
-      releaseClickerInputs();
+      onFocus();
       capturingKey = true;
       capturedKeyCode = '';
       this.select();
@@ -1361,8 +1369,120 @@
       event.stopPropagation();
       capturingKey = false;
       capturedKeyCode = code;
-      saveClickerSettings({ keyCode: code });
+      save(code);
     });
+    return function () { return capturingKey || !!capturedKeyCode; };
+  }
+
+  function installUnitScrollControls(settings, locked) {
+    if (!settings) return;
+    var toggle = byId('unit-scroll-enabled');
+    var group = byId('unit-scroll-buttons');
+    var controls = ['left', 'right'].map(function (side, index) {
+      return {
+        field: side + 'KeyCode', direction: index ? 1 : -1,
+        button: byId('btn-unit-' + side), input: byId('unit-' + side + '-key'), cap: byId('unit-' + side + '-cap'),
+      };
+    });
+    var held = null, revision = 0;
+
+    function render() {
+      toggle.checked = settings.enabled;
+      toggle.disabled = !!locked;
+      group.hidden = !settings.enabled;
+      controls.forEach(function (control) {
+        var key = (settings[control.field] || '').replace(/^(Key|Digit)/, '');
+        var label = byId('unit-scroll-label').textContent + ' ' + control.button.textContent;
+        control.cap.textContent = key || '—';
+        control.input.value = key;
+        control.input.disabled = !!locked;
+        control.input.setAttribute('aria-label', label);
+        control.button.disabled = !settings.enabled || !clickerState || !clickerState.available;
+        control.button.title = key ? label + ' [' + key + ']' : label;
+        control.button.setAttribute('aria-label', control.button.title);
+        control.button.setAttribute('aria-keyshortcuts', key);
+      });
+    }
+    function release() {
+      if (!held) return;
+      held = null;
+      api.invoke('unit-scroll:hold', 0).catch(function (error) { setRuntime(errorText(error), true); });
+    }
+    function press(control, source) {
+      if (control.button.disabled || group.hidden || document.querySelector('dialog[open]')) return;
+      held = source;
+      api.invoke('unit-scroll:hold', control.direction).catch(function (error) {
+        if (held === source) release();
+        setRuntime(errorText(error), true);
+      });
+    }
+    function save(changes) {
+      release();
+      var request = ++revision;
+      api.invoke('unit-scroll:settings', changes).then(function (saved) {
+        if (request !== revision) return;
+        if (saved) settings = saved;
+        render();
+      }).catch(function (error) {
+        if (request !== revision) return;
+        setSettingsMessage(errorText(error), true);
+        return api.invoke('config:get').then(function (config) {
+          if (request !== revision) return;
+          settings = config.unitScroll;
+          render();
+        }).catch(function () { if (request === revision) render(); });
+      });
+    }
+    toggle.addEventListener('change', function () { save({ enabled: this.checked }); });
+    controls.forEach(function (control) {
+      control.capturing = installKeyBinding(control.input, function () {
+        return (settings[control.field] || '').replace(/^(Key|Digit)/, '');
+      }, release, function (code) { save({ [control.field]: code }); });
+      control.button.addEventListener('pointerdown', function (event) {
+        if (event.button !== 0 || !event.isPrimary) return;
+        event.preventDefault();
+        control.button.setPointerCapture(event.pointerId);
+        press(control, event.pointerId);
+      });
+      ['pointerup', 'pointercancel', 'lostpointercapture'].forEach(function (type) {
+        control.button.addEventListener(type, function (event) {
+          if (held === event.pointerId) release();
+        });
+      });
+    });
+    window.addEventListener('keydown', function (event) {
+      if (!settings.enabled || !event.isTrusted || event.repeat || event.isComposing ||
+        event.ctrlKey || event.metaKey || event.altKey || event.shiftKey ||
+        clickerEditable(event.target) || clickerEditable(document.activeElement) ||
+        controls.some(function (control) { return control.capturing(); })) return;
+      var code = clickerInputCode(event);
+      var control = controls.find(function (item) { return settings[item.field] === code; });
+      if (!control || control.button.disabled) return;
+      event.preventDefault();
+      press(control, code);
+    });
+    window.addEventListener('keyup', function (event) {
+      if (event.isTrusted && held === clickerInputCode(event)) release();
+    });
+    window.addEventListener('blur', release);
+    window.addEventListener('pagehide', release);
+    document.addEventListener('focusin', function (event) {
+      if (clickerEditable(event.target)) release();
+    });
+    api.on('window:mini:state', release);
+    api.on('window:visibility', function (visible) { if (!visible) release(); });
+    api.on('unit-scroll:state', function (direction) {
+      controls.forEach(function (control) {
+        control.button.classList.toggle('clicker-held', direction === control.direction);
+      });
+    });
+    api.on('clicker:state', function (state) {
+      if (!state.available || state.resetHolds) release();
+      controls.forEach(function (control) {
+        control.button.disabled = !settings.enabled || !state.available;
+      });
+    });
+    render();
   }
 
   function updateTotpProgress() {
@@ -1825,6 +1945,7 @@
     byId('scroll-mode').disabled = !!locked;
     byId('btn-clear-cookies').disabled = !!locked;
     renderClicker(config.clicker, true);
+    installUnitScrollControls(config.unitScroll, locked);
     applySidebarState(!!(config.view && config.view.sidebarCollapsed), false);
     updateScrollControl(config.view && config.view.scrollLevel || 5);
     updateScrollMode(config.view && config.view.scrollMode);
