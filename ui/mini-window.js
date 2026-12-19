@@ -27,8 +27,11 @@
   function applyMode(state) {
     const volumeSlot = state ? miniVolumeSlot : regularVolumeSlot;
     if (volumeControls.parentElement !== volumeSlot) volumeSlot.append(volumeControls);
-    const anchor = state ? miniVolumeSlot : volumeControls;
-    if (unitButtons.nextElementSibling !== anchor) anchor.before(unitButtons);
+    if (state) {
+      if (unitButtons.nextElementSibling !== miniVolumeSlot) miniVolumeSlot.before(unitButtons);
+    } else if (volumeControls.nextElementSibling !== unitButtons) {
+      volumeControls.after(unitButtons);
+    }
     miniState = state;
     document.body.classList.toggle('mini-window-page', !!state);
     if (opacityFrame) cancelAnimationFrame(opacityFrame);

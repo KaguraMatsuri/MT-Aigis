@@ -1299,15 +1299,19 @@ select {
   gap: clamp(4px, 10vw - 78px, 12px);
 }
 
+.game-actions #unit-scroll-buttons,
 .game-actions .volume-control {
   position: relative;
   right: 0;
+  transition: transform var(--sidebar-transition-duration) var(--sidebar-transition-easing);
+}
+
+.game-actions .volume-control {
   display: grid;
   grid-template-columns: auto minmax(28px, 100px) auto;
   gap: clamp(2px, 5vw - 32px, 8px);
   white-space: nowrap;
   flex-shrink: 2;
-  transition: transform var(--sidebar-transition-duration) var(--sidebar-transition-easing);
 }
 
 .game-actions .volume-control input[type="range"] {
@@ -1334,6 +1338,7 @@ body.sidebar-collapsed .game-actions {
   transition: right 0s var(--sidebar-transition-duration);
 }
 
+body.sidebar-collapsed .game-actions #unit-scroll-buttons,
 body.sidebar-collapsed .game-actions .volume-control {
   /* Compensate for the wider row at the exact end of the slide. */
   right: calc(var(--sidebar-width) - var(--sidebar-collapsed-width));

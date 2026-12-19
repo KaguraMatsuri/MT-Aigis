@@ -177,7 +177,7 @@ async function smoke() {
     // The longest supported story binding must still fit beside both arrows.
     await run("window.mtAigis.invoke('clicker:settings', {keyCode: 'F12'})");
     await until(() => run("document.getElementById('story-skip-key').textContent === 'F12'"));
-    for (const width of [640, 700, 768, 800]) {
+    for (const width of [640, 700, 768, 800, 1320]) {
       await debuggerSession.sendCommand('Emulation.setDeviceMetricsOverride', {
         width, height: 620, deviceScaleFactor: 1, mobile: false,
       });
@@ -190,13 +190,16 @@ async function smoke() {
           const rect = id => document.getElementById(id).getBoundingClientRect();
           const mute = rect('btn-mute'), skip = rect('btn-story-skip'), slider = rect('game-volume');
           const left = rect('btn-unit-left'), right = rect('btn-unit-right');
-          const volume = document.querySelector('.game-actions .volume-control').getBoundingClientRect();
+          const actions = document.querySelector('.game-actions');
+          const volume = actions.querySelector('.volume-control').getBoundingClientRect();
+          const edge = rect('sidebar').left - parseFloat(getComputedStyle(actions).paddingRight);
           const labelsFit = Array.from(document.querySelectorAll('.game-actions button')).every(
             button => button.scrollHeight <= button.clientHeight && button.scrollWidth <= button.clientWidth
           );
-          return labelsFit && mute.right <= skip.left && skip.width > 0 && skip.right <= left.left &&
-            left.width > 0 && right.width > 0 && left.right <= right.left && right.right <= volume.left &&
-            slider.width > 0 && rect('game-volume-value').right <= rect('sidebar').left;
+          return labelsFit && mute.right <= skip.left && skip.width > 0 && skip.right <= volume.left &&
+            slider.width > 0 && slider.right <= rect('game-volume-value').left &&
+            rect('game-volume-value').right <= left.left && volume.right <= left.left &&
+            left.width > 0 && right.width > 0 && left.right <= right.left && Math.abs(right.right - edge) < 1;
         })`);
         assert.equal(fits, true, `${language} ${width}px`);
       }

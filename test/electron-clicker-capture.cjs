@@ -166,6 +166,10 @@ app.whenReady().then(async () => {
   for (const mini of [true, false]) {
     window.webContents.send('window:mini:state', mini ? { opacity: 100, revealOnHover: true } : null);
     await until(() => run(`(byId('unit-scroll-buttons').parentElement.id === 'chrome-bar') === ${mini}`));
+    assert.equal(await run(mini
+      ? "byId('unit-scroll-buttons').nextElementSibling === byId('mini-volume-slot')"
+      : "byId('game-volume').closest('.volume-control').nextElementSibling === byId('unit-scroll-buttons')"
+    ), true);
     for (const side of ['left', 'right']) {
       const point = await run(`(() => {
         const rect = byId('btn-unit-${side}').getBoundingClientRect();
