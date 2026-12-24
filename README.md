@@ -35,6 +35,19 @@
 - [优化] 调整缓存读取与游戏链接预连接流程, 缩短游戏启动和资源加载时间.
 - [功能] 监测出口 IP, 提供对不同域名的 Ping 检测功能.
 - [功能] 自动检测并提取官方公告.
+- [功能] 自动翻译游戏公告 / 可选择翻译游戏本身(需要配置支持多模态的LLM)
+
+  <p align="center">
+    <img src="./.github/assets/notice-translation.png" width="48%" alt="自动翻译游戏公告" />
+    <img src="./.github/assets/game-translation.png" width="48%" alt="翻译游戏本身" />
+  </p>
+
+- [功能] 使用键盘快捷控制角色选栏.
+
+  <p align="center">
+    <img src="./.github/assets/character-bar.gif" width="100%" alt="使用键盘快捷控制角色选栏." />
+  </p>
+
 - [功能] 自定义游戏链接, 可以加载其他版本 Aigis(虽然有适配但因合规原因不建议加载Fanza版哟).
 - [功能] 自定义代理.
 - [功能] 摸鱼模式, 支持透明度调节与移入显示 (Linux 版本有限制)
@@ -86,6 +99,19 @@ xattr -dr com.apple.quarantine /Applications/MT-Aigis.app
 - [最佳化] 調整快取讀取與遊戲連結預先連線流程, 縮短遊戲啟動和資源載入時間.
 - [功能] 監測出口 IP, 提供不同網域的 Ping 檢測功能.
 - [功能] 自動偵測並擷取官方公告.
+- [功能] 自動翻譯遊戲公告 / 可選擇翻譯遊戲本身(需要設定支援多模態的LLM)
+
+  <p align="center">
+    <img src="./.github/assets/notice-translation.png" width="48%" alt="自動翻譯遊戲公告" />
+    <img src="./.github/assets/game-translation.png" width="48%" alt="翻譯遊戲本身" />
+  </p>
+
+- [功能] 使用鍵盤快捷控制角色選欄.
+
+  <p align="center">
+    <img src="./.github/assets/character-bar.gif" width="100%" alt="使用鍵盤快捷控制角色選欄." />
+  </p>
+
 - [功能] 自訂遊戲連結, 可以載入其他版本的 Aigis (雖然有適配, 但因合規原因不建議載入 Fanza 版喲).
 - [功能] 自訂代理.
 - [功能] 摸魚模式, 支援透明度調節與移入顯示 (Linux 版本有限制)
@@ -137,6 +163,19 @@ If you need anything, feel free to reach me through NGA, Tieba, or QQ (128396219
 - [Optimization] Optimizes cache reads and preconnects to game endpoints to shorten game startup and resource loading times.
 - [Feature] View the public IP address and test the connection to different domains.
 - [Feature] Automatically detect and retrieve official announcements.
+- [Feature] Automatically translate game announcements / Optionally translate in-game text (requires a multimodal LLM).
+
+  <p align="center">
+    <img src="./.github/assets/notice-translation.png" width="48%" alt="Translated game announcement" />
+    <img src="./.github/assets/game-translation.png" width="48%" alt="In-game translation" />
+  </p>
+
+- [Feature] Use keyboard shortcuts to scroll the character selection bar.
+
+  <p align="center">
+    <img src="./.github/assets/character-bar.gif" width="100%" alt="Use keyboard shortcuts to scroll the character selection bar." />
+  </p>
+
 - [Feature] Load other Aigis versions with a custom game URL. Although adapted, loading the Fanza version is not recommended for compliance reasons.
 - [Feature] Custom proxy.
 - [Feature] Mini Window mode supports opacity adjustment and hover to reveal (limited on Linux)
