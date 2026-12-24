@@ -45,6 +45,12 @@ if (mac) {
 
 const key = 'placeholder-test-secret';
 const requests = [];
+let probes = 0, confirmations = 0;
+const detailGate = Promise.withResolvers();
+require('electron').dialog.showMessageBox = async (_, options) => {
+  assert.equal(options.message, '测试回向您的API发送一次请求, 可能会产生Token消耗, 请知悉!');
+  return { response: confirmations++ === 0 ? 0 : 1 };
+};
 const server = http.createServer(async (request, response) => {
   let data = '';
   for await (const chunk of request) data += chunk;
@@ -53,6 +59,12 @@ const server = http.createServer(async (request, response) => {
   assert.equal(request.headers.cookie, undefined);
   assert.doesNotMatch(data, /placeholder-test-secret/);
   const { messages } = JSON.parse(data);
+  if (messages.length === 1) {
+    probes++;
+    assert.deepEqual(messages, [{ role: 'user', content: '请只回复：API接入成功!' }]);
+    response.end(JSON.stringify({ choices: [{ finish_reason: 'stop', message: { content: 'API接入成功!' } }] }));
+    return;
+  }
   const screenshot = Array.isArray(messages[1].content);
   let rows;
   if (screenshot) {
@@ -66,6 +78,7 @@ const server = http.createServer(async (request, response) => {
     rows = JSON.parse(messages[1].content);
   }
   requests.push(rows.map(row => row.text));
+  if (rows[0].text === '更新内容') await detailGate.promise;
   const result = rows.map(({ id, text }) => ({ id,
     text: text === 'お知らせ' ? '公告' : text === '更新内容' ? '更新内容已翻译' : '欢迎回来',
     ...(screenshot ? { x: 0.2, y: 0.6, width: 0.6, height: 0.2 } : {}),
@@ -175,6 +188,14 @@ async function verify() {
     }
     document.querySelector('#translation-auto-news').click();`);
   assert.equal(requests.length, 0);
+  await click('#translation-test');
+  await until(() => ui("!document.querySelector('#translation-fields').disabled"), 'cancel test');
+  assert.equal(confirmations, 1);
+  assert.equal(probes, 0);
+  await click('#translation-test');
+  await until(() => ui("document.querySelector('#translation-message').textContent === 'API接入成功!'"), 'test result');
+  assert.equal(probes, 1);
+  assert.equal((await config()).autoNews, false);
   await click('#translation-save');
   await until(async () => (await config()).autoNews, 'saved translation settings');
   assert.deepEqual(await config(), { endpoint, hasKey: true, model: 'fixture', autoNews: true });
@@ -185,7 +206,11 @@ async function verify() {
   assert.deepEqual(requests, [['お知らせ']]);
   await click('.tab[data-page=game]');
   await click('.game-news-row');
-  await until(() => modal("document.querySelector('#native-overlay-body').textContent === '更新内容已翻译'"), 'opened detail');
+  await until(() => modal("document.querySelector('#native-overlay-body').textContent === '更新内容' && document.querySelector('#news-loading').offsetWidth > 0"), 'loading');
+  assert.ok(await modal("document.querySelector('#native-overlay-body').getBoundingClientRect().right < document.querySelector('#news-translation').getBoundingClientRect().left"));
+  detailGate.resolve();
+  await until(() => modal("document.querySelector('#news-translated-body').textContent === '更新内容已翻译'"), 'opened detail');
+  assert.ok(await modal("document.querySelector('#native-overlay-body').textContent === '更新内容' && document.querySelector('#news-loading').hidden"));
   await picture('news', overlay());
   assert.deepEqual(requests, [['お知らせ'], ['更新内容']]);
   await modal("document.querySelector('#native-overlay-close').click()");
@@ -196,7 +221,7 @@ async function verify() {
   await click('.tab[data-page=game]');
   assert.equal(await ui("document.querySelector('.game-news-title').textContent"), 'お知らせ');
   await click('.game-news-row');
-  await until(() => modal("document.querySelector('#native-overlay-body').textContent === '更新内容'"), 'original');
+  await until(() => modal("document.querySelector('dialog').open && document.querySelector('#native-overlay-body').textContent === '更新内容' && document.querySelector('#news-translation').hidden"), 'original');
   await modal("document.querySelector('#native-overlay-close').click()");
   assert.equal(requests.length, 2);
   await wait(250);
@@ -209,6 +234,7 @@ async function verify() {
   assert.equal(status, '');
   await until(() => modal("document.querySelector('#translation-image').naturalWidth > 0"), 'overlay image');
   assert.equal(requests.length, 3);
+  assert.equal(probes, 1);
   assert.ok(requests[2].some(text => text.includes('おかえりなさい')), JSON.stringify(requests[2]));
   assert.ok(await modal("document.querySelector('#translation-lines').textContent.includes('欢迎回来')"));
   const elapsed = Date.now() - start;
@@ -238,6 +264,7 @@ async function verify() {
   const blocked = await ui("mtAigis.invoke('translation:screenshot')");
   assert.deepEqual(blocked, { ok: false, error: 'unavailable' });
   assert.equal(requests.length, 3);
+  assert.equal(probes, 1);
   console.log(JSON.stringify({ platform: process.platform, arch: process.arch, visible, elapsed,
     requests: requests.length, gameLoads, output, scratch }));
 }

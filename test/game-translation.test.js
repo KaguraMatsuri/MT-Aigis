@@ -206,3 +206,26 @@ test('closing a notice cancels its request without caching a late result', { tim
   assert.equal(await translator.translateBody('本文'), 'ok');
   assert.equal(requests.length, 2);
 });
+
+test('connection test sends one localized message and rejects unexpected or incomplete responses', async t => {
+  let calls = 0;
+  for (const [language, prompt, expected] of [
+    ['zh', '请只回复：', 'API接入成功!'],
+    ['zh-Hant', '請只回覆：', 'API接入成功!'],
+    ['en', 'Reply only with: ', 'API connected successfully!'],
+    ['ja', '次の文だけを返してください：', 'API接続成功!'],
+  ]) {
+    const api = createGameTranslator({ language, endpoint: 'https://example.com/chat/completions', model: 'fixture' });
+    for (const [content, finish_reason, ok] of [[expected, 'stop', true], ['other', 'stop', false], [expected, 'length', false]]) {
+      const before = calls;
+      const mock = t.mock.method(global, 'fetch', async (_, options) => {
+        calls++;
+        assert.deepEqual(JSON.parse(options.body).messages, [{ role: 'user', content: prompt + expected }]);
+        return Response.json({ choices: [{ finish_reason, message: { content } }] });
+      });
+      assert.equal(await api.testConnection(), ok);
+      assert.equal(calls, before + 1);
+      mock.mock.restore();
+    }
+  }
+});

@@ -4,6 +4,7 @@ const {
   WebContentsView,
   Menu,
   clipboard,
+  dialog,
   ipcMain,
   screen,
   shell,
@@ -27,7 +28,7 @@ const { chromeUserAgent, getDesktopCapabilities, normalizeScrollMode } = require
 const { installGameBackgroundActivity } = require('./lib/game-background');
 const { getGameProxyConfig } = require('./lib/game-proxy');
 const { createMiniWindowControls } = require('./lib/mini-window');
-const { createGameTranslator, resolveTranslationSettings, publicTranslationSettings } = require('./lib/game-translation');
+const { CONNECTION_TESTS, createGameTranslator, resolveTranslationSettings, publicTranslationSettings } = require('./lib/game-translation');
 const { captureGameImage } = require('./lib/game-capture');
 const {
   getAutofillSuggestion,
@@ -2011,6 +2012,8 @@ function normalizeOverlayState(payload, previous) {
     title: text('title', 500),
     date: text('date', 80),
     body: text('body', 12000),
+    bilingual: kind === 'game-news' && source.bilingual === true,
+    translatedBody: kind === 'game-news' ? text('translatedBody', 12000) : '',
     closeLabel: text('closeLabel', 80),
     visitLabel: text('visitLabel', 80),
     progress: kind === 'app-update-progress' ? source.progress : undefined,
@@ -3619,6 +3622,26 @@ ipcMain.handle('network:ping', async (_, target) => {
   return pingTarget(target);
 });
 
+let testingTranslation = false;
+ipcMain.handle('translation:test', async (event, input) => {
+  if (!isWindowControlSender(event) || testingTranslation || !store.getStatus().healthy) return { ok: false };
+  const { value, error } = resolveTranslationSettings(input, currentConfig.translation);
+  if (error || !value.endpoint) return { ok: false, error: error || 'invalid' };
+  const language = effectiveLanguage();
+  const { warning, buttons, expected } = CONNECTION_TESTS[language];
+  testingTranslation = true;
+  try {
+    const { response } = await dialog.showMessageBox(mainWindow, {
+      type: 'question', message: warning, buttons, cancelId: 0, defaultId: 0,
+    });
+    if (response !== 1 || !isWindowControlSender(event)) return { cancelled: true };
+    const ok = await createGameTranslator({ ...value, language }).testConnection();
+    return ok ? { ok, message: expected } : { ok: false };
+  } finally {
+    testingTranslation = false;
+  }
+});
+
 ipcMain.handle('translation:save', (event, input) => {
   if (!isWindowControlSender(event) || !store.getStatus().healthy) return { ok: false, error: 'storage' };
   const { value, error } = resolveTranslationSettings(input, currentConfig.translation);
@@ -3679,10 +3702,9 @@ ipcMain.handle('translation:detail', (event, url) => {
   const detail = gameNewsDetailCache.get(url);
   if (!detail?.body) return null;
   return runTranslation('detail', detail, null, async (api, signal) => {
-    const [title] = await api.translateTitles([detail.title], signal);
-    const body = await api.translateBody(detail.body, signal);
+    const body = await api.translateBody(detail.body, signal, null);
     if (overlayState?.url !== url || gameNewsDetailCache.get(url) !== detail) return null;
-    return { title, body };
+    return body ? { body } : null;
   });
 });
 

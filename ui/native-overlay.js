@@ -96,7 +96,16 @@
     document.getElementById('native-overlay-title').textContent = state.title || 'MT-Aigis';
     document.getElementById('native-overlay-date').textContent = state.date || '';
     document.getElementById('native-overlay-date').hidden = currentKind === 'clicker-consent' || (updateProgress && !state.date);
-    document.getElementById('native-overlay-body').textContent = state.body || '';
+    var body = document.getElementById('native-overlay-body');
+    var right = document.getElementById('news-translation');
+    if (body.textContent !== state.body || currentUrl !== state.url || focusClose) {
+      body.textContent = state.body || '';
+      body.scrollTop = right.scrollTop = 0;
+    }
+    dialog.dataset.bilingual = String(!!state.bilingual);
+    right.hidden = !state.bilingual;
+    document.getElementById('news-loading').hidden = !!state.translatedBody;
+    document.getElementById('news-translated-body').textContent = state.translatedBody || '';
     progress.hidden = !updateProgress || state.progress === undefined;
     if (Number.isFinite(state.progress)) progress.value = state.progress;
     else progress.removeAttribute('value');

@@ -149,6 +149,7 @@
       translationKey: 'API 密钥',
       translationKeepKey: '留空保留已保存的密钥。',
       translationModel: '模型',
+      translationTest: '测试',
       translationAutoNews: '自动翻译公告',
       translationInvalid: '请填写完整的 HTTPS 接口地址和模型。本机服务可使用 HTTP。',
       translationNewKey: '更换 API 地址后，请重新输入密钥。',
@@ -303,6 +304,7 @@
       translationKey: 'API 金鑰',
       translationKeepKey: '留空以保留已儲存的金鑰。',
       translationModel: '模型',
+      translationTest: '測試',
       translationAutoNews: '自動翻譯公告',
       translationInvalid: '請填寫完整的 HTTPS API 位址和模型。本機服務可使用 HTTP。',
       translationNewKey: '更換 API 位址後，請重新輸入金鑰。',
@@ -457,6 +459,7 @@
       translationKey: 'API key',
       translationKeepKey: 'Leave blank to keep the saved key.',
       translationModel: 'Model',
+      translationTest: 'Test',
       translationAutoNews: 'Auto-translate notices',
       translationInvalid: 'Enter a full HTTPS endpoint and a model. Local services can use HTTP.',
       translationNewKey: 'Re-enter the API key for the new endpoint.',
@@ -611,6 +614,7 @@
       translationKey: 'API キー',
       translationKeepKey: '空欄のままにすると保存済みのキーを使用します。',
       translationModel: 'モデル',
+      translationTest: 'テスト',
       translationAutoNews: 'お知らせを自動翻訳',
       translationInvalid: 'HTTPS の完全な URL とモデルを入力してください。ローカルでは HTTP も使用できます。',
       translationNewKey: 'API の変更後はキーを再入力してください。',
@@ -1089,7 +1093,7 @@
       var changed = !sameEndpoint || key.value !== '' || model.value.trim() !== saved.model ||
         autoNews.checked !== saved.autoNews;
       byId('translation-key-hint').hidden = !saved.hasKey || !sameEndpoint;
-      byId('translation-actions').classList.toggle('hidden', !changed);
+      byId('translation-cancel').disabled = !changed;
       save.disabled = !changed || fields.disabled;
     }
 
@@ -1122,15 +1126,35 @@
       translationMessage(message);
       endpoint.focus();
     });
+    function draft() {
+      return {
+        endpoint: endpoint.value.trim(), model: model.value.trim(),
+        apiKey: key.value.trim(), autoNews: autoNews.checked,
+      };
+    }
+
+    byId('translation-test').addEventListener('click', async function () {
+      if (fields.disabled) return;
+      fields.disabled = true;
+      translationMessage(message);
+      var result = await api.invoke('translation:test', draft()).catch(function () { return null; });
+      fields.disabled = false;
+      syncControls();
+      if (result?.cancelled) return;
+      if (result?.ok) {
+        message.textContent = result.message;
+        return;
+      }
+      translationMessage(message, result?.error === 'key' ? 'translationNewKey' :
+        result?.error === 'invalid' ? 'translationInvalid' : 'translationFailed', true);
+    });
+
     form.addEventListener('submit', async function (event) {
       event.preventDefault();
       if (fields.disabled || save.disabled) return;
       fields.disabled = save.disabled = true;
       translationMessage(message);
-      var result = await api.invoke('translation:save', {
-        endpoint: endpoint.value.trim(), model: model.value.trim(),
-        apiKey: key.value.trim(), autoNews: autoNews.checked,
-      }).catch(function () { return null; });
+      var result = await api.invoke('translation:save', draft()).catch(function () { return null; });
       fields.disabled = false;
       if (!result?.ok) {
         var error = result?.error === 'key' ? 'translationNewKey' :
@@ -1198,7 +1222,7 @@
       button.appendChild(meta);
       button.appendChild(title);
       button.addEventListener('click', function () {
-        showGameNewsDetail(item, translationSettings);
+        showGameNewsDetail(item, translationSettings, title);
       });
       list.appendChild(button);
       return title;
@@ -1213,14 +1237,16 @@
     }).catch(function () { /* Keep official text during service outages. */ });
   }
 
-  function showGameNewsDetail(item, saved) {
+  function showGameNewsDetail(item, saved, titleNode) {
+    var bilingual = !!saved?.autoNews;
     var requestedUrl = item.url || '';
     currentGameNewsUrl = requestedUrl;
     var overlayReady = api.invoke('native-overlay:open', {
       kind: 'game-news',
       language: currentLanguage,
       kicker: t('newsKicker'),
-      title: item.title || t('gameNews'),
+      bilingual,
+      title: titleNode?.textContent || item.title || t('gameNews'),
       date: item.date || '',
       body: t('newsDetailLoading'),
       closeLabel: t('newsClose'),
@@ -1237,7 +1263,8 @@
       if (!opened || !isCurrent()) return;
       var original = {
         kind: 'game-news',
-        title: detail?.title || item.title || t('gameNews'),
+        bilingual: bilingual && !!detail?.body,
+        title: titleNode?.textContent || detail?.title || item.title || t('gameNews'),
         date: detail?.date || item.date || '',
         body: detail?.body || t('newsDetailFailed'),
         url: detail?.url || requestedUrl,
@@ -1245,10 +1272,11 @@
       var shown = await api.invoke('native-overlay:update', original);
       if (!shown || !isCurrent() || !detail?.body || !saved?.autoNews ||
           saved !== translationSettings || language !== currentLanguage) return;
-      var translated = await api.invoke('translation:detail', original.url);
-      if (!translated || !isCurrent() || saved !== translationSettings || language !== currentLanguage) return;
+      var translated = await api.invoke('translation:detail', original.url).catch(function () { return null; });
+      if (!isCurrent() || saved !== translationSettings || language !== currentLanguage) return;
       await api.invoke('native-overlay:update', {
-        ...original, title: translated.title || original.title, body: translated.body || original.body,
+        ...original, title: titleNode?.textContent || original.title,
+        translatedBody: translated?.body || t('translationFailed'),
       });
     }).catch(function () { /* Keep the original if translation fails or the overlay closes. */ });
   }

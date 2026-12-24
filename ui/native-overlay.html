@@ -17,7 +17,13 @@
       </div>
       <span id="native-overlay-date" class="update-version"></span>
     </div>
-    <div id="native-overlay-body" class="update-notes game-news-dialog-body">正在加载公告正文...</div>
+    <div id="news-columns">
+      <div id="native-overlay-body" class="update-notes game-news-dialog-body">正在加载公告正文...</div>
+      <div id="news-translation" class="update-notes game-news-dialog-body" aria-live="polite" hidden>
+        <progress id="news-loading"></progress>
+        <span id="news-translated-body"></span>
+      </div>
+    </div>
     <div id="translation-frame">
       <img id="translation-image" alt="" draggable="false">
       <div id="translation-lines"></div>

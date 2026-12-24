@@ -25,7 +25,11 @@ test('uses the browser dialog for update content and download choice', () => {
   assert.match(overlayRenderer, /api\.respondUpdate\('install'\)/);
   assert.match(overlayRenderer, /api\.respondUpdate\('later'\)/);
   assert.match(overlayPreload, /native-overlay:update-respond/);
-  assert.doesNotMatch(main, /dialog\.showMessageBox|dialog\.showErrorBox/);
+  // Only the translation probe may ask for confirmation using a system dialog.
+  const probe = main.match(/ipcMain\.handle\('translation:test',[\s\S]*?\n\}\);/)[0];
+  assert.match(probe, /dialog\.showMessageBox\(mainWindow, \{\s*type: 'question', message: warning/);
+  assert.equal(main.match(/dialog\.showMessageBox/g)?.length, 1);
+  assert.doesNotMatch(main, /dialog\.showErrorBox/);
   const backdropRule = styles.match(/\.update-dialog::backdrop\s*\{([\s\S]*?)\}/)[1];
   assert.match(backdropRule, /background:\s*rgba\(/);
   assert.doesNotMatch(backdropRule, /backdrop-filter/);

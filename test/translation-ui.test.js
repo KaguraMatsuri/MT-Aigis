@@ -125,7 +125,11 @@ test('notices display original text first, request only URLs and ignore replaced
   row.fire('click');
   await turn();
   assert.deepEqual(h.sent('translation:detail'), [item.url]);
-  assert.deepEqual(h.sent('native-overlay:update').map(p => p.body), ['原文', 'Body']);
+  const updates = h.sent('native-overlay:update');
+  assert.deepEqual(updates.map(p => p.body), ['原文', '原文']);
+  assert.equal(updates[0].bilingual, true);
+  assert.equal(updates[0].translatedBody, undefined);
+  assert.equal(updates[1].translatedBody, 'Body');
 });
 
 test('late translations never replace a closed, reopened, reconfigured or relocalized notice', async () => {
@@ -146,6 +150,7 @@ test('late translations never replace a closed, reopened, reconfigured or reloca
     pending.resolve({ title: 'Late', body: 'Late' });
     await turn();
     assert.equal(h.sent('native-overlay:update').at(-1).body, '原文', action);
+    assert.ok(!h.sent('native-overlay:update').some(p => p.translatedBody === 'Late'), action);
   }
 });
 
