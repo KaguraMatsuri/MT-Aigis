@@ -104,11 +104,7 @@
           <input id="scroll-level" type="range" aria-labelledby="scroll-title" aria-describedby="scroll-level-label" min="1" max="5" step="1" value="5" disabled>
         </div>
 
-        <div class="screen-translation">
-          <button id="btn-translate-screen" class="control wide" type="button" data-i18n="translateScreen"
-            aria-describedby="translation-screen-message" disabled>截图翻译</button>
-          <p id="translation-screen-message" class="runtime news-status" role="status"></p>
-        </div>
+        <p id="translation-screen-message" class="runtime news-status" role="status"></p>
 
         <section class="card game-news-card">
           <div class="card-head">
@@ -312,7 +308,6 @@
 
         <form id="translation-settings" class="card" aria-labelledby="translation-title" autocomplete="off" novalidate>
           <h2 id="translation-title" data-i18n="translationTitle">AI 翻译</h2>
-          <p class="runtime news-status" data-i18n="translationPrivacy">公告和整张游戏截图会发送给所选服务。截图仅在本机显示, 服务返回的译文会覆盖在截图上。</p>
           <fieldset id="translation-fields" disabled>
             <label for="translation-endpoint">
               <span data-i18n="translationEndpoint">API 地址</span>
@@ -374,6 +369,30 @@
       <span id="mute-label" data-i18n="unmuted">静音游戏</span>
     </button>
     <button id="btn-story-skip" class="mute-toggle" type="button" title="跳过剧情[B]" aria-label="跳过剧情[B]" aria-keyshortcuts="B" hidden disabled><span data-i18n="clickerLabel">跳过剧情</span><kbd id="story-skip-key" class="clicker-keycap" aria-hidden="true">B</kbd></button>
+    <button id="btn-translate-screen" class="titlebar-icon-button" type="button" disabled
+      data-i18n-title="translateScreen" data-i18n-aria="translateScreen" aria-describedby="translation-screen-message">
+      <!-- Lucide Languages
+ISC License
+
+Copyright (c) 2026 Lucide Icons and Contributors
+
+Permission to use, copy, modify, and/or distribute this software for any
+purpose with or without fee is hereby granted, provided that the above
+copyright notice and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+      -->
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path d="m5 8 6 6"/><path d="m4 14 6-6 2-3"/><path d="M2 5h12"/>
+        <path d="M7 2h1"/><path d="m22 22-5-10-5 10"/><path d="M14 18h6"/>
+      </svg>
+    </button>
     <div class="volume-control">
       <label for="game-volume" data-i18n="volume">音量</label>
       <input id="game-volume" type="range" min="0" max="100" step="1" value="100">

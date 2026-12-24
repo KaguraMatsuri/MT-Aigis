@@ -276,9 +276,19 @@ async function verify() {
   assert.ok(await frame.executeJavaScript('ticks') > ticks);
   assert.equal(gameLoads, 1);
   await game.loadURL('https://accounts.dmm.com/login');
-  const blocked = await ui("mtAigis.invoke('translation:screenshot')");
-  assert.deepEqual(blocked, { ok: false, error: 'unavailable' });
+  assert.equal(await game.executeJavaScript("!!document.querySelector('input[type=password]')"), true);
   assert.equal(requests.length, 3);
+  assert.ok(await ui(`(() => {
+    const button = document.querySelector('#btn-translate-screen');
+    return button.nextElementSibling.matches('.volume-control') && button.querySelector('svg') &&
+      !button.textContent.trim() && button.getBoundingClientRect().right <= button.nextElementSibling.getBoundingClientRect().left;
+  })()`));
+  await click('#btn-translate-screen');
+  await until(() => modal("document.querySelector('#translation-image').naturalWidth > 0"), 'login translation');
+  const imageAspect = await modal("document.querySelector('#translation-image').naturalWidth / document.querySelector('#translation-image').naturalHeight");
+  assert.ok(Math.abs(imageAspect - view.getBounds().width / view.getBounds().height) < 0.01);
+  assert.equal(requests.length, 4);
+  assert.deepEqual(layer.getBounds(), view.getBounds());
   assert.equal(probes, 1);
   console.log(JSON.stringify({ platform: process.platform, arch: process.arch, visible, elapsed,
     requests: requests.length, gameLoads, output, scratch }));

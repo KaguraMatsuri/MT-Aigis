@@ -144,14 +144,13 @@
       proxyPort: '端口',
       proxyReloadHint: '切换线路会重新加载一次游戏页面，可能打断当前操作。',
       translationTitle: 'AI 翻译',
-      translationPrivacy: '公告和整张游戏截图会发送给所选服务。截图仅在本机显示, 服务返回的译文会覆盖在截图上。',
       translationEndpoint: 'API 地址',
       translationKey: 'API 密钥',
       translationKeepKey: '留空保留已保存的密钥。',
       translationModel: '模型',
       translationTest: '测试',
       translationAutoNews: '自动翻译公告',
-      translationInvalid: '请填写完整的 HTTPS 接口地址和模型。本机服务可使用 HTTP。',
+      translationInvalid: '请填写完整的服务地址与模型.',
       translationNewKey: '更换 API 地址后，请重新输入密钥。',
       translationStorage: '无法保存翻译设置，请检查系统密钥存储。',
       translateScreen: '截图翻译',
@@ -301,14 +300,13 @@
       proxyPort: '連接埠',
       proxyReloadHint: '切換連線會重新載入一次遊戲頁面，可能中斷目前的操作。',
       translationTitle: 'AI 翻譯',
-      translationPrivacy: '公告和完整遊戲截圖會傳送至所選服務。截圖僅在本機顯示, 服務返回的譯文會覆蓋在截圖上。',
       translationEndpoint: 'API 位址',
       translationKey: 'API 金鑰',
       translationKeepKey: '留空以保留已儲存的金鑰。',
       translationModel: '模型',
       translationTest: '測試',
       translationAutoNews: '自動翻譯公告',
-      translationInvalid: '請填寫完整的 HTTPS API 位址和模型。本機服務可使用 HTTP。',
+      translationInvalid: '請填寫完整的服務位址與模型.',
       translationNewKey: '更換 API 位址後，請重新輸入金鑰。',
       translationStorage: '無法儲存翻譯設定，請檢查系統金鑰儲存區。',
       translateScreen: '截圖翻譯',
@@ -458,14 +456,13 @@
       proxyPort: 'Port',
       proxyReloadHint: 'Switching connections reloads the game page and may interrupt what you are doing.',
       translationTitle: 'AI translation',
-      translationPrivacy: 'Notice text and the full game screenshot are sent to the selected service. The screenshot is displayed only on this device, and the returned translation is overlaid on it.',
       translationEndpoint: 'API endpoint',
       translationKey: 'API key',
       translationKeepKey: 'Leave blank to keep the saved key.',
       translationModel: 'Model',
       translationTest: 'Test',
       translationAutoNews: 'Auto-translate notices',
-      translationInvalid: 'Enter a full HTTPS endpoint and a model. Local services can use HTTP.',
+      translationInvalid: 'Enter the full service address and model.',
       translationNewKey: 'Re-enter the API key for the new endpoint.',
       translationStorage: 'Cannot save translation settings. Check your system key store.',
       translateScreen: 'Translate screenshot',
@@ -615,14 +612,13 @@
       proxyPort: 'ポート',
       proxyReloadHint: '接続を切り替えるとゲームページが再読み込みされ、操作が中断されることがあります。',
       translationTitle: 'AI 翻訳',
-      translationPrivacy: 'お知らせの文章とゲーム画面全体を指定のサービスに送信します。スクリーンショットは端末内に表示し、返された翻訳を上に重ねます。',
       translationEndpoint: 'API エンドポイント',
       translationKey: 'API キー',
       translationKeepKey: '空欄のままにすると保存済みのキーを使用します。',
       translationModel: 'モデル',
       translationTest: 'テスト',
       translationAutoNews: 'お知らせを自動翻訳',
-      translationInvalid: 'HTTPS の完全な URL とモデルを入力してください。ローカルでは HTTP も使用できます。',
+      translationInvalid: 'サービスの完全なアドレスとモデルを入力してください.',
       translationNewKey: 'API の変更後はキーを再入力してください。',
       translationStorage: '翻訳設定を保存できません。システムのキーストアを確認してください。',
       translateScreen: 'スクリーンショット翻訳',
@@ -1178,14 +1174,20 @@
       if (gameNewsState) renderGameNews(gameNewsState);
     });
 
+    function screenLabel(label) {
+      screen.dataset.i18nTitle = screen.dataset.i18nAria = label;
+      screen.title = t(label);
+      screen.ariaLabel = screen.title;
+    }
+
     screen.addEventListener('click', async function () {
       if (screen.disabled) return;
       screen.disabled = true;
-      translationMessage(screen, 'translatingScreen');
+      screenLabel('translatingScreen');
       translationMessage(screenMessage);
       var result = await api.invoke('translation:screenshot').catch(function () { return null; });
       screen.disabled = false;
-      translationMessage(screen, 'translateScreen');
+      screenLabel('translateScreen');
       if (result?.ok || result?.error === 'cancelled') return;
       var errors = {
         config: 'translationConfig', unavailable: 'translationUnavailable',

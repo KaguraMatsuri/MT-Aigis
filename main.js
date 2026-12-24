@@ -3725,16 +3725,15 @@ ipcMain.handle('translation:screenshot', (event) => {
   if (!isWindowControlSender(event)) return unavailable;
   if (!currentConfig.translation.endpoint) return { ok: false, error: 'config' };
   const view = gameView;
-  const entry = [...clickerFrames.values()].find(validClickerFrame);
-  const playable = () => entry && view && gameView === view && gameViewAttached &&
-    !view.webContents.isDestroyed() && gameContentReady && !gameViewLoadingMasked && !gameViewFallbackHidden &&
-    !overlayState && !sidebarTransitionActive && !gameProxyBlocked && !miniWindowMode &&
-    validClickerFrame(entry) && isGameUrl(view.webContents.getURL()) &&
-    view.webContents.getURL().startsWith('https://') && entry.frame.url.startsWith('https://');
-  if (!playable()) return unavailable;
+  if (!view || view.webContents.isDestroyed()) return unavailable;
+  const url = view.webContents.getURL();
+  const visible = () => gameView === view && gameViewAttached && !view.webContents.isDestroyed() &&
+    view.webContents.getURL() === url && !gameViewLoadingMasked && !gameViewFallbackHidden &&
+    !overlayState && !sidebarTransitionActive && !gameProxyBlocked && !miniWindowMode;
+  if (!visible()) return unavailable;
   const cancelled = { ok: false, error: 'cancelled' };
-  return runTranslation('screenshot', entry, cancelled, async (api, signal) => {
-    const current = () => !signal.aborted && playable();
+  return runTranslation('screenshot', view, cancelled, async (api, signal) => {
+    const current = () => !signal.aborted && visible();
     try {
       const shot = await captureGameImage(view, current);
       if (!shot) return unavailable;

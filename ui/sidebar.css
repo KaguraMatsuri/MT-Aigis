@@ -900,7 +900,7 @@ input:focus-visible {
   color: var(--danger);
 }
 
-.screen-translation {
+#translation-screen-message:not(:empty) {
   margin-bottom: 12px;
 }
 
@@ -1301,18 +1301,31 @@ select {
   right: var(--sidebar-width);
   bottom: 12px;
   display: flex;
-  padding-inline: clamp(3px, 12vw - 78px, 18px);
-  gap: clamp(4px, 10vw - 78px, 12px);
+  padding-inline: clamp(0px, 12vw - 90px, 18px);
+  gap: clamp(1px, 10vw - 78px, 12px);
 }
 
 .game-actions #unit-scroll-buttons,
+.game-actions #btn-translate-screen,
 .game-actions .volume-control {
   position: relative;
   right: 0;
   transition: transform var(--sidebar-transition-duration) var(--sidebar-transition-easing);
 }
 
+.game-actions #btn-mute {
+  min-width: clamp(46px, 30vw - 146px, 116px);
+}
+
+.game-actions #btn-translate-screen {
+  width: clamp(20px, 5vw - 12px, 28px);
+  margin-left: auto;
+  align-self: center;
+  flex-shrink: 0;
+}
+
 .game-actions .volume-control {
+  margin-left: 0;
   display: grid;
   grid-template-columns: auto minmax(28px, 100px) auto;
   gap: clamp(2px, 5vw - 32px, 8px);
@@ -1327,11 +1340,11 @@ select {
 
 .game-actions:has(#unit-scroll-buttons:not([hidden])) .mute-toggle,
 .game-actions:has(#unit-scroll-buttons:not([hidden])) .volume-control {
-  font-size: clamp(10px, 5vw - 22px, 13px);
+  font-size: clamp(10px, 5vw - 26px, 13px);
 }
 
 .game-actions:has(#unit-scroll-buttons:not([hidden])) .mute-toggle {
-  padding-inline: clamp(1px, 10vw - 65px, 10px);
+  padding-inline: clamp(1px, 10vw - 70px, 10px);
 }
 
 .game-actions:has(#unit-scroll-buttons:not([hidden])) #story-skip-key {
@@ -1344,6 +1357,7 @@ body.sidebar-collapsed .game-actions {
   transition: right 0s var(--sidebar-transition-duration);
 }
 
+body.sidebar-collapsed .game-actions #btn-translate-screen,
 body.sidebar-collapsed .game-actions #unit-scroll-buttons,
 body.sidebar-collapsed .game-actions .volume-control {
   /* Compensate for the wider row at the exact end of the slide. */

@@ -191,12 +191,14 @@ async function smoke() {
           const mute = rect('btn-mute'), skip = rect('btn-story-skip'), slider = rect('game-volume');
           const left = rect('btn-unit-left'), right = rect('btn-unit-right');
           const actions = document.querySelector('.game-actions');
+          const translate = rect('btn-translate-screen');
           const volume = actions.querySelector('.volume-control').getBoundingClientRect();
           const edge = rect('sidebar').left - parseFloat(getComputedStyle(actions).paddingRight);
           const labelsFit = Array.from(document.querySelectorAll('.game-actions button')).every(
             button => button.scrollHeight <= button.clientHeight && button.scrollWidth <= button.clientWidth
           );
-          return labelsFit && mute.right <= skip.left && skip.width > 0 && skip.right <= volume.left &&
+          return labelsFit && mute.right <= skip.left && skip.width > 0 && skip.right <= translate.left &&
+            translate.width > 0 && translate.right <= volume.left &&
             slider.width > 0 && slider.right <= rect('game-volume-value').left &&
             rect('game-volume-value').right <= left.left && volume.right <= left.left &&
             left.width > 0 && right.width > 0 && left.right <= right.left && Math.abs(right.right - edge) < 1;
