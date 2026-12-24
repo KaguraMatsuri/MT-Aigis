@@ -3702,9 +3702,21 @@ ipcMain.handle('translation:detail', (event, url) => {
   const detail = gameNewsDetailCache.get(url);
   if (!detail?.body) return null;
   return runTranslation('detail', detail, null, async (api, signal) => {
-    const body = await api.translateBody(detail.body, signal, null);
-    if (overlayState?.url !== url || gameNewsDetailCache.get(url) !== detail) return null;
-    return body ? { body } : null;
+    const current = () => !signal.aborted && overlayState?.kind === 'game-news' &&
+      overlayState.url === url && gameNewsDetailCache.get(url) === detail;
+    let lastPaint = -Infinity;
+    let error;
+    const body = await api.translateBody(detail.body, signal, null, {
+      progress(text) {
+        const now = performance.now();
+        if (!current() || now - lastPaint < 60) return;
+        lastPaint = now;
+        updateOverlay({ ...overlayState, translatedBody: text });
+      },
+      failure(reason) { error = reason; },
+    });
+    if (!current()) return null;
+    return body ? { body } : { error };
   });
 });
 

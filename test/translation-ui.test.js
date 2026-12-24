@@ -173,3 +173,15 @@ test('manual screen translation blocks double-clicks and exposes only localized 
   await screen.fire('click');
   assert.equal(message.textContent, '');
 });
+
+test('notice failures keep the source and distinguish API problems', async () => {
+  for (const [error, label] of [[401, 'translationInvalidKey'], [402, 'translationBalance'], ['timeout', 'pingTimeout'], [429, 'HTTP 429']]) {
+    const h = await harness();
+    h.handlers['translation:detail'] = () => ({ error });
+    h.render().fire('click');
+    await turn();
+    const update = h.sent('native-overlay:update').at(-1);
+    assert.equal(update.body, '原文');
+    assert.equal(update.translatedBody, label);
+  }
+});

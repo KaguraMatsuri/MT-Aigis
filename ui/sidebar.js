@@ -160,6 +160,8 @@
       translationUnavailable: '请在游戏画面就绪后重试。',
       translationFailed: '翻译失败，请检查 API 地址、密钥和模型。',
       pingFailed: '失败',
+      translationBalance: '余额不足',
+      translationInvalidKey: '密钥错误',
       pingTimeout: '连接超时',
       readFailed: '读取失败',
       vaultMissing: '密码库未创建',
@@ -315,6 +317,8 @@
       translationUnavailable: '請在遊戲畫面就緒後再試。',
       translationFailed: '翻譯失敗，請檢查 API 位址、金鑰和模型。',
       pingFailed: '失敗',
+      translationBalance: '餘額不足',
+      translationInvalidKey: '金鑰錯誤',
       pingTimeout: '連線逾時',
       readFailed: '讀取失敗',
       vaultMissing: '密碼庫未建立',
@@ -470,6 +474,8 @@
       translationUnavailable: 'Try again when the game is ready.',
       translationFailed: 'Translation failed. Check your API endpoint, key and model.',
       pingFailed: 'Failed',
+      translationBalance: 'Insufficient balance',
+      translationInvalidKey: 'Invalid API key',
       pingTimeout: 'Connection timed out',
       readFailed: 'Read failed',
       vaultMissing: 'Vault not created',
@@ -625,6 +631,8 @@
       translationUnavailable: 'ゲーム画面が表示されたら、もう一度お試しください。',
       translationFailed: '翻訳できません。API の URL、キー、モデルを確認してください。',
       pingFailed: '失敗',
+      translationBalance: '残高不足',
+      translationInvalidKey: 'API キーが無効です',
       pingTimeout: '接続タイムアウト',
       readFailed: '読み取り失敗',
       vaultMissing: 'パスワード未作成',
@@ -1274,9 +1282,13 @@
           saved !== translationSettings || language !== currentLanguage) return;
       var translated = await api.invoke('translation:detail', original.url).catch(function () { return null; });
       if (!isCurrent() || saved !== translationSettings || language !== currentLanguage) return;
+      var reason = translated?.error;
+      var failure = reason === 'timeout' ? t('pingTimeout') :
+        reason === 401 ? t('translationInvalidKey') : reason === 402 ? t('translationBalance') :
+        Number.isInteger(reason) ? 'HTTP ' + reason : t('translationFailed');
       await api.invoke('native-overlay:update', {
         ...original, title: titleNode?.textContent || original.title,
-        translatedBody: translated?.body || t('translationFailed'),
+        translatedBody: translated?.body || failure,
       });
     }).catch(function () { /* Keep the original if translation fails or the overlay closes. */ });
   }

@@ -39,10 +39,11 @@ async function provider(t, respond) {
     for await (const chunk of req) chunks.push(chunk);
     const body = JSON.parse(Buffer.concat(chunks).toString());
     const content = body.messages[1].content;
-    const rows = typeof content === 'string' ? JSON.parse(content) : null;
+    const rows = body.stream ? [{ id: 0, text: content }] : typeof content === 'string' ? JSON.parse(content) : null;
     requests.push({ method: req.method, url: req.url, headers: req.headers, body, rows });
     res.setHeader('Content-Type', 'application/json');
     if (respond) return respond(res, rows, requests.length, content);
+    if (body.stream) return res.end(JSON.stringify({ choices: [{ finish_reason: 'stop', message: { content: '>' + content } }] }));
     if (!rows) return res.end(JSON.stringify(completion([{ id: 0, text: 'translated', x: 0, y: 0, width: 1, height: 1 }])));
     const translated = rows.map(({ id, text }) => ({ id, text: '>' + text }));
     res.end(JSON.stringify(completion(translated.reverse())));
@@ -81,7 +82,9 @@ test('sends only requested text, caches successful news per instance and never c
   const detail = '本文\n11:00 ～ 15:00';
   assert.equal(await translator.translateBody(detail), '>' + detail);
   assert.equal(await translator.translateBody(detail), '>' + detail);
-  assert.deepEqual(requests[1].rows, [{ id: 0, text: detail }]);
+  assert.equal(requests[1].body.stream, true);
+  assert.equal(requests[1].body.messages[1].content, detail);
+  assert.equal(requests[1].body.thinking, undefined);
   assert.deepEqual(await translator.translateTitles(['重要', '更新']), ['>重要', '>更新']);
   assert.deepEqual(requests[2].rows, [{ id: 0, text: '更新' }]);
   const png = Buffer.from('89504e470d0a1a0a', 'hex');
@@ -165,7 +168,7 @@ test('does not forward credentials through redirects or surface provider errors'
 
 test('allows HTTPS and loopback HTTP only, and limits input before fetch', async t => {
   const send = t.mock.method(globalThis, 'fetch', async () =>
-    Response.json(completion([{ id: 0, text: 'ok' }])));
+    Response.json({ choices: [{ finish_reason: 'stop', message: { content: 'ok' } }] }));
   const client = endpoint => createGameTranslator({ endpoint, model: 'test', language: 'en' });
   for (const endpoint of [
     'http://127.0.0.1.evil.example/v1/chat/completions', 'http://localhost.example/',
@@ -192,7 +195,7 @@ test('closing a notice cancels its request without caching a late result', { tim
   const received = new Promise(resolve => { notify = resolve; });
   const { client, requests } = await provider(t, (res, rows, index) => {
     if (index === 1) notify(res);
-    else res.end(JSON.stringify(completion([{ id: 0, text: 'ok' }])));
+    else res.end(JSON.stringify({ choices: [{ finish_reason: 'stop', message: { content: 'ok' } }] }));
   });
   const translator = client();
   assert.equal(await translator.translateBody('本文', AbortSignal.abort()), '本文');
@@ -228,4 +231,50 @@ test('connection test sends one localized message and rejects unexpected or inco
       mock.mock.restore();
     }
   }
+});
+
+test('notice streaming preserves split UTF-8 and ignores reasoning, incomplete responses are not cached', async t => {
+  const event = (delta, finish_reason = null) =>
+    'data: ' + JSON.stringify({ choices: [{ delta, finish_reason }] }) + '\r\n\r\n';
+  const start = ': keepalive\r\n\r\n' + event({ reasoning_content: 'not translated text' }) + event({ content: '内容' });
+  const complete = start + event({ content: '\n结束' }, 'stop') + 'data: [DONE]\r\n\r\n';
+  const payloads = [start, start + event({}, 'length'), complete];
+  const mock = t.mock.method(global, 'fetch', async () => {
+    const bytes = Buffer.from(payloads.shift());
+    return new Response(new ReadableStream({
+      start(controller) {
+        for (const byte of bytes) controller.enqueue(Uint8Array.of(byte));
+        controller.close();
+      },
+    }), { headers: { 'Content-Type': 'text/event-stream' } });
+  });
+  const api = createGameTranslator({ endpoint: 'https://api.deepseek.com/chat/completions', model: 'deepseek-flash', language: 'zh' });
+  for (let i = 0; i < 2; i++) assert.equal(await api.translateBody('本文', null, null), null);
+  const seen = [];
+  assert.equal(await api.translateBody('本文', null, null, { progress: text => seen.push(text) }), '内容\n结束');
+  assert.deepEqual(seen, ['内容', '内容\n结束']);
+  assert.equal(await api.translateBody('本文'), '内容\n结束');
+  assert.equal(mock.mock.callCount(), 3);
+  const request = JSON.parse(mock.mock.calls[0].arguments[1].body);
+  assert.deepEqual(request.thinking, { type: 'disabled' });
+  assert.equal(request.stream, true);
+});
+
+test('notice errors expose only status or timeout and never retry', async t => {
+  const timeout = t.mock.method(AbortSignal, 'timeout', () => new AbortController().signal);
+  const reasons = [401, 402, 429, 'timeout'];
+  const errors = [];
+  const mock = t.mock.method(global, 'fetch', async () => {
+    const status = reasons[errors.length];
+    if (status === 'timeout') throw new DOMException('private', 'TimeoutError');
+    return new Response('private', { status });
+  });
+  const api = createGameTranslator({ endpoint: 'https://example.com/chat/completions', model: 'deepseek-flash', language: 'zh' });
+  for (const reason of reasons) {
+    assert.equal(await api.translateBody('本文', null, null, { failure: e => errors.push(e) }), null);
+    assert.equal(errors.at(-1), reason);
+  }
+  assert.equal(mock.mock.callCount(), reasons.length);
+  assert.equal(JSON.parse(mock.mock.calls[0].arguments[1].body).thinking, undefined);
+  assert.deepEqual(timeout.mock.calls.map(call => call.arguments[0]), reasons.map(() => 90000));
 });

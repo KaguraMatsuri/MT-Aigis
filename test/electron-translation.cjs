@@ -47,6 +47,7 @@ const key = 'placeholder-test-secret';
 const requests = [];
 let probes = 0, confirmations = 0;
 const detailGate = Promise.withResolvers();
+const finishGate = Promise.withResolvers();
 require('electron').dialog.showMessageBox = async (_, options) => {
   assert.equal(options.message, '测试回向您的API发送一次请求, 可能会产生Token消耗, 请知悉!');
   return { response: confirmations++ === 0 ? 0 : 1 };
@@ -58,12 +59,24 @@ const server = http.createServer(async (request, response) => {
   assert.equal(request.headers.authorization, 'Bearer ' + key);
   assert.equal(request.headers.cookie, undefined);
   assert.doesNotMatch(data, /placeholder-test-secret/);
-  const { messages } = JSON.parse(data);
+  const { messages, stream } = JSON.parse(data);
   if (messages.length === 1) {
     probes++;
     assert.deepEqual(messages, [{ role: 'user', content: '请只回复：API接入成功!' }]);
     response.end(JSON.stringify({ choices: [{ finish_reason: 'stop', message: { content: 'API接入成功!' } }] }));
     return;
+  }
+  if (stream) {
+    assert.equal(messages[1].content, '更新内容');
+    requests.push([messages[1].content]);
+    response.setHeader('Content-Type', 'text/event-stream');
+    const part = (content, finish_reason = null) => 'data: ' + JSON.stringify({
+      choices: [{ delta: { content }, finish_reason }],
+    }) + '\n\n';
+    await detailGate.promise;
+    response.write(part('更新内容已'));
+    await finishGate.promise;
+    return response.end(part('翻译', 'stop') + 'data: [DONE]\n\n');
   }
   const screenshot = Array.isArray(messages[1].content);
   let rows;
@@ -78,7 +91,7 @@ const server = http.createServer(async (request, response) => {
     rows = JSON.parse(messages[1].content);
   }
   requests.push(rows.map(row => row.text));
-  if (rows[0].text === '更新内容') await detailGate.promise;
+
   const result = rows.map(({ id, text }) => ({ id,
     text: text === 'お知らせ' ? '公告' : text === '更新内容' ? '更新内容已翻译' : '欢迎回来',
     ...(screenshot ? { x: 0.2, y: 0.6, width: 0.6, height: 0.2 } : {}),
@@ -209,6 +222,8 @@ async function verify() {
   await until(() => modal("document.querySelector('#native-overlay-body').textContent === '更新内容' && document.querySelector('#news-loading').offsetWidth > 0"), 'loading');
   assert.ok(await modal("document.querySelector('#native-overlay-body').getBoundingClientRect().right < document.querySelector('#news-translation').getBoundingClientRect().left"));
   detailGate.resolve();
+  await until(() => modal("document.querySelector('#news-translated-body').textContent === '更新内容已' && document.querySelector('#news-loading').hidden"), 'partial notice');
+  finishGate.resolve();
   await until(() => modal("document.querySelector('#news-translated-body').textContent === '更新内容已翻译'"), 'opened detail');
   assert.ok(await modal("document.querySelector('#native-overlay-body').textContent === '更新内容' && document.querySelector('#news-loading').hidden"));
   await picture('news', overlay());
