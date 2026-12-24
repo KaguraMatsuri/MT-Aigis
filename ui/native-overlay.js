@@ -115,7 +115,7 @@
     currentUrl = state.url || '';
     openButton.disabled = currentKind !== 'app-update' && currentKind !== 'clicker-consent' && !currentUrl;
     if (!dialog.open) dialog.showModal();
-    if (focusClose) closeButton.focus();
+    if (focusClose && !translation) closeButton.focus();
   });
 
   closeButton.addEventListener('click', closeOverlay);
@@ -135,6 +135,11 @@
     if (currentUrl) api.openExternal(currentUrl);
   });
   dialog.addEventListener('click', function (event) {
+    if (currentKind === 'game-translation') {
+      event.stopPropagation();
+      closeOverlay();
+      return;
+    }
     if (currentKind !== 'game-news') return;
     var rect = dialog.getBoundingClientRect();
     var outside = event.clientX < rect.left || event.clientX > rect.right ||

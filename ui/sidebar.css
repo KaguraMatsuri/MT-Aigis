@@ -1318,10 +1318,33 @@ select {
 }
 
 .game-actions #btn-translate-screen {
-  width: clamp(20px, 5vw - 12px, 28px);
+  width: clamp(20px, 4vw - 6px, 34px);
+  height: 34px;
+  background: var(--surface-strong);
+  border-color: var(--line);
   margin-left: auto;
   align-self: center;
   flex-shrink: 0;
+}
+
+.game-actions #btn-translate-screen:enabled:hover {
+  background: var(--surface-hover);
+}
+
+#btn-translate-screen[aria-busy="true"] svg {
+  display: none;
+}
+
+#btn-translate-screen[aria-busy="true"]::after {
+  content: "↻";
+  font-size: 16px;
+  line-height: 1;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  #btn-translate-screen[aria-busy="true"]::after {
+    animation: reload-turn 0.85s linear infinite;
+  }
 }
 
 .game-actions .volume-control {

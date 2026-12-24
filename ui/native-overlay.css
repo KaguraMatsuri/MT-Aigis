@@ -57,17 +57,7 @@
 }
 
 [data-kind="game-translation"] .update-dialog-actions {
-  position: absolute;
-  top: 8px;
-  right: 8px;
-  display: block;
-  padding: 0;
-}
-
-[data-kind="game-translation"] .update-dialog-actions .control {
-  min-height: 32px;
-  padding-inline: 12px;
-  box-shadow: var(--frame-control-shadow);
+  display: none;
 }
 
 .update-dialog[data-bilingual="true"] {

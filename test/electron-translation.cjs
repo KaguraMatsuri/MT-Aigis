@@ -46,6 +46,7 @@ if (mac) {
 const key = 'placeholder-test-secret';
 const requests = [];
 let probes = 0, confirmations = 0;
+const screenshotGate = Promise.withResolvers();
 const detailGate = Promise.withResolvers();
 const finishGate = Promise.withResolvers();
 require('electron').dialog.showMessageBox = async (_, options) => {
@@ -81,6 +82,7 @@ const server = http.createServer(async (request, response) => {
   const screenshot = Array.isArray(messages[1].content);
   let rows;
   if (screenshot) {
+    await screenshotGate.promise;
     const image = messages[1].content.find(part => part.type === 'image_url')?.image_url?.url;
     assert.match(image || '', /^data:image\/png;base64,/);
     const png = Buffer.from(image.slice('data:image/png;base64,'.length), 'base64');
@@ -244,6 +246,16 @@ async function verify() {
   const ticks = await frame.executeJavaScript('ticks');
   const start = Date.now();
   await click('#btn-translate-screen');
+  assert.ok(await ui(`(() => {
+    const button = document.querySelector('#btn-translate-screen');
+    const style = getComputedStyle(button);
+    return button.ariaBusy === 'true' && !button.querySelector('svg').getClientRects().length &&
+      style.borderWidth === '1px' && style.borderColor !== 'rgba(0, 0, 0, 0)' &&
+      style.backgroundColor !== 'rgba(0, 0, 0, 0)' &&
+      (matchMedia('(prefers-reduced-motion: reduce)').matches ||
+       getComputedStyle(button, '::after').animationName === 'reload-turn');
+  })()`));
+  screenshotGate.resolve();
   await until(() => ui("!document.querySelector('#btn-translate-screen').disabled"), 'screen response', 35000);
   const status = await ui("document.querySelector('#translation-screen-message').textContent");
   assert.equal(status, '');
@@ -271,8 +283,12 @@ async function verify() {
     assert.deepEqual(layer.getBounds(), view.getBounds());
     assert.ok(await modal("document.querySelector('dialog').open"));
   }
-  await modal("document.querySelector('#native-overlay-close').click()");
+  assert.ok(await modal("!document.querySelector('#native-overlay-close').getClientRects().length"));
+  await frame.executeJavaScript("window.gameClicks = 0; document.addEventListener('click', () => gameClicks++); void 0");
+  await modal("document.querySelector('#translation-lines > div').click()");
   await until(() => modal("!document.querySelector('#translation-image').hasAttribute('src')"), 'release image');
+  assert.equal(await frame.executeJavaScript('gameClicks'), 0);
+  assert.ok(await ui("document.querySelector('#btn-translate-screen svg').getClientRects().length > 0"));
   assert.ok(await frame.executeJavaScript('ticks') > ticks);
   assert.equal(gameLoads, 1);
   await game.loadURL('https://accounts.dmm.com/login');
@@ -290,6 +306,9 @@ async function verify() {
   assert.equal(requests.length, 4);
   assert.deepEqual(layer.getBounds(), view.getBounds());
   assert.equal(probes, 1);
+  overlay().sendInputEvent({ type: 'keyDown', keyCode: 'Escape' });
+  overlay().sendInputEvent({ type: 'keyUp', keyCode: 'Escape' });
+  await until(() => modal("!document.querySelector('dialog').open"), 'escape dismissal');
   console.log(JSON.stringify({ platform: process.platform, arch: process.arch, visible, elapsed,
     requests: requests.length, gameLoads, output, scratch }));
 }

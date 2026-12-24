@@ -1175,6 +1175,7 @@
     });
 
     function screenLabel(label) {
+      screen.ariaBusy = String(screen.disabled);
       screen.dataset.i18nTitle = screen.dataset.i18nAria = label;
       screen.title = t(label);
       screen.ariaLabel = screen.title;
