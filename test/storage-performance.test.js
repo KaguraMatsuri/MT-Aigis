@@ -285,34 +285,54 @@ test('refreshes TOTP when visible and pauses it in collapsed and compact layouts
   const source = fs.readFileSync(path.join(root, 'ui/sidebar.js'), 'utf8');
   const modeStart = source.indexOf('  function isMiniWindowMode(');
   const mode = source.slice(modeStart, source.indexOf("  document.addEventListener('visibilitychange'", modeStart));
-  const start = source.lastIndexOf('  setInterval(function () {');
-  const timerSource = source.slice(start, source.indexOf('})();', start));
-  let callback;
+  const timers = new Map();
   let collapsed = false;
   let compact = false;
   let codeRefreshes = 0;
   let progressUpdates = 0;
-  vm.runInNewContext(mode + timerSource, {
+  const context = vm.createContext({
     sidebarScrolling: false,
-    document: { body: { classList: { contains(name) { return name === 'mini-window-page' ? compact : collapsed; } } } },
+    document: {
+      body: { classList: { contains(name) { return name === 'mini-window-page' ? compact : collapsed; } } },
+      querySelector() { return { getAnimations: () => [] }; },
+    },
     byId() { return { classList: { contains() { return true; } } }; },
+    refreshBrowserState() {}, refreshCache() {},
     updateTotpProgress() { progressUpdates++; },
     refreshVault() { codeRefreshes++; },
-    setInterval(listener, delay) { assert.equal(delay, 1000); callback = listener; },
+    setInterval(listener, delay) {
+      assert.equal(timers.has(delay), false);
+      timers.set(delay, listener);
+      return delay;
+    },
+    clearInterval(delay) { timers.delete(delay); },
   });
-  callback();
+  vm.runInContext(mode, context);
+  context.syncBrowserPolling();
   assert.equal(codeRefreshes, 1);
+  context.sidebarScrolling = true;
+  timers.get(1000)();
+  assert.equal(codeRefreshes, 1);
+  assert.equal(progressUpdates, 0);
+  context.sidebarScrolling = false;
+  timers.get(1000)();
+  assert.equal(codeRefreshes, 2);
   assert.equal(progressUpdates, 1);
   collapsed = true;
-  callback();
-  assert.equal(codeRefreshes, 1);
+  context.syncVaultPolling();
+  assert.equal(timers.has(1000), false);
+  assert.equal(codeRefreshes, 2);
   assert.equal(progressUpdates, 1);
   collapsed = false;
   compact = true;
-  callback();
-  assert.equal(codeRefreshes, 1);
+  context.syncBrowserPolling();
+  assert.equal(timers.size, 0);
+  assert.equal(codeRefreshes, 2);
   assert.equal(progressUpdates, 1);
   compact = false;
-  callback();
-  assert.equal(codeRefreshes, 2);
+  context.syncBrowserPolling();
+  assert.equal(codeRefreshes, 3);
+  timers.get(1000)();
+  assert.equal(codeRefreshes, 4);
+  assert.equal(progressUpdates, 2);
 });

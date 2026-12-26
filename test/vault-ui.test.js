@@ -14,7 +14,8 @@ function section(source, start, end) {
 }
 
 function ui(options = {}) {
-  const nodes = new Map(), requests = [];
+  const nodes = new Map(), requests = [], timers = new Map();
+  let nextTimer = 0;
   let progressUpdates = 0;
   function node(id) {
     if (!nodes.has(id)) {
@@ -23,6 +24,7 @@ function ui(options = {}) {
       if (id === 'page-vault' && options.active !== false) classes.add('active');
       if (id === 'vault-edit' && !options.editing) classes.add('hidden');
       nodes.set(id, {
+        id,
         textContent: '',
         querySelectorAll() { return []; },
         classList: {
@@ -35,7 +37,17 @@ function ui(options = {}) {
     return nodes.get(id);
   }
   const context = vm.createContext({
-    byId: node, document: { body: node('body') }, vaultState: null, sidebarScrolling: false,
+    byId: node, document: {
+      body: node('body'), visibilityState: 'visible',
+      querySelectorAll: selector => selector === '.page' ? ['page-vault', 'page-settings'].map(node) : [],
+    },
+    vaultState: null, sidebarScrolling: false,
+    setInterval(callback, ms) {
+      assert.equal(ms, 1000);
+      timers.set(++nextTimer, callback);
+      return nextTimer;
+    },
+    clearInterval: id => timers.delete(id),
     t(key) { return key; },
     setVaultMessage() { assert.fail('resolved vault errors must be rendered in the status'); },
     updateTotpProgress() { progressUpdates++; },
@@ -49,10 +61,11 @@ function ui(options = {}) {
   vm.runInContext([
     section(sidebar, '  function errorText(', '  function formatBytes('),
     section(sidebar, '  function updateText(', '  function isGamePageVisible('),
-    section(sidebar, '  function applySidebarState(', '  function waitForSidebarTransition('),
-    section(sidebar, '  function renderVault(', '  function setVaultEditing('),
+    section(sidebar, '  function showPage(', '  function waitForSidebarTransition('),
+    section(sidebar, '  function renderVault(', '  function loadVaultEditor('),
+    section(sidebar, '  function isMiniWindowMode(', "  document.addEventListener('visibilitychange'"),
   ].join('\n'), context);
-  return { context, node, requests, get progressUpdates() { return progressUpdates; } };
+  return { context, node, requests, timers, get progressUpdates() { return progressUpdates; } };
 }
 
 test('renders a failed plaintext migration as a read failure while preserving the original credentials', () => {
@@ -116,4 +129,46 @@ test('does not refresh the vault on collapse, initial state, another tab, or whi
   const h = ui();
   h.context.applySidebarState(true, false);
   assert.equal(h.requests.length, 0);
+});
+
+test('only a visible vault starts the clock and an interrupted response cannot replace the latest code', async () => {
+  const h = ui({ active: false });
+  let finish;
+  const first = new Promise(resolve => { finish = resolve; });
+  const invoke = h.context.api.invoke;
+  h.context.api.invoke = () => first;
+  h.context.showPage('vault');
+  assert.equal(h.timers.size, 1);
+  h.context.applySidebarState(true, false);
+  assert.equal(h.timers.size, 0);
+  h.context.api.invoke = invoke;
+  h.context.applySidebarState(false, false);
+  await new Promise(setImmediate);
+  finish({ exists: true, fields: { email: '-', password: '-', twofa: '000000' } });
+  await new Promise(setImmediate);
+  assert.equal(h.node('secret-twofa').textContent, '123456');
+  assert.equal(h.progressUpdates, 1);
+  h.context.setVaultEditing(true);
+  assert.equal(h.timers.size, 0);
+  h.node('vault-email').value = 'draft';
+  h.context.showPage('settings');
+  h.context.showPage('vault');
+  assert.equal(h.node('vault-email').value, 'draft');
+  assert.equal(h.timers.size, 0);
+  h.context.setVaultEditing(false);
+  assert.equal(h.timers.size, 1);
+  assert.deepEqual(h.requests, ['vault:status', 'vault:status']);
+  h.context.showPage('settings');
+  assert.equal(h.timers.size, 0);
+});
+
+test('saving uses the returned vault status without a second immediate read', () => {
+  const h = ui({ editing: true });
+  h.context.setVaultEditing(false, { exists: true, fields: { email: '-', password: '-', twofa: '456789' } });
+  assert.equal(h.node('secret-twofa').textContent, '456789');
+  assert.equal(h.node('btn-vault-edit').disabled, false);
+  assert.equal(h.timers.size, 1);
+  assert.deepEqual(h.requests, []);
+  for (const tick of h.timers.values()) tick();
+  assert.deepEqual(h.requests, ['vault:status']);
 });

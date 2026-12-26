@@ -146,7 +146,7 @@ test('keeps sidebar scrolling free from live blur and periodic DOM refreshes', (
   assert.match(renderer, /refreshCache\(false, true\)/);
   assert.match(renderer, /refreshVault\(true\)/);
   assert.doesNotMatch(renderer, /\.then\(refreshBrowserState\)/);
-  assert.match(renderer, /!sidebarScrolling &&[\s\S]*?byId\('page-vault'\)\.classList\.contains\('active'\)/);
+  assert.match(renderer, /function syncVaultPolling\([\s\S]*?!byId\('page-vault'\)\.classList\.contains\('active'\)[\s\S]*?if \(sidebarScrolling\) return;[\s\S]*?refreshVault\(true\)/);
 });
 
 test('uses the native session cache size without recursive disk scans or per-resource bookkeeping', () => {

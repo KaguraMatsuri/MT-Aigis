@@ -287,7 +287,7 @@ function uiHarness() {
     pingFields: { a: node('ping-a'), b: node('ping-b'), c: node('ping-c'), d: node('ping-d') },
     t: key => key, errorText: error => error.message, formatBytes: String,
     scrollLevelRequest: null, scrollModePending: false, updateScrollMode() {},
-    applyCustomUrlState() {}, updateScrollControl() {}, refreshVault() {}, setRuntime() {},
+    applyCustomUrlState() {}, updateScrollControl() {}, refreshVault() {}, syncVaultPolling() {}, setRuntime() {},
     api: { invoke(channel) { calls.push(channel); return Promise.resolve({ title: 'fixture', diskBytes: 123, audioMuted: true }); } },
   });
   vm.runInContext([
@@ -413,6 +413,35 @@ test('refreshes visible controls and cache on reveal only in the regular layout'
   h.document.body.classList.toggle('mini-window-page', false);
   onVisibility(); await turn();
   assert.deepEqual(h.calls, ['browser:state', 'cache:stats']);
+});
+
+test('a vault reveal refreshes once after both native and document visibility return', () => {
+  for (const nativeHideFirst of [false, true]) for (const nativeShowFirst of [false, true]) {
+    const h = pollingHarness();
+    const refreshes = [];
+    h.context.refreshVault = periodic => refreshes.push(!!periodic);
+    h.node('vault-edit').classList.toggle('hidden', true);
+    h.context.showPage('vault');
+    assert.deepEqual(refreshes.splice(0), [false]);
+    const native = visible => h.emit('window:visibility', visible);
+    const dom = visible => {
+      h.document.visibilityState = visible ? 'visible' : 'hidden';
+      h.emit('visibilitychange');
+    };
+    for (const change of nativeHideFirst ? [native, dom] : [dom, native]) {
+      change(false);
+      assert.equal(h.timers.size, 0);
+    }
+    const [first, second] = nativeShowFirst ? [native, dom] : [dom, native];
+    first(true);
+    assert.equal(h.timers.size, 0);
+    assert.deepEqual(refreshes, []);
+    second(true);
+    dom(true);
+    native(true);
+    assert.deepEqual(refreshes, [false]);
+    assert.deepEqual([...h.timers.values()].map(t => t.ms).sort((a, b) => a - b), [1000, 2000, 15000]);
+  }
 });
 
 test('the first restored frame shows sidebar text without finishing unrelated or foreground animations', () => {

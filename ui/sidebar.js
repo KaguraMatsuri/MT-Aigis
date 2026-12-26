@@ -769,6 +769,7 @@
     document.querySelectorAll('.page').forEach(function (page) {
       page.classList.toggle('active', page.id === 'page-' + name);
     });
+    syncVaultPolling();
     if (name === 'game') {
       refreshBrowserState();
       refreshCache(false);
@@ -789,11 +790,7 @@
       refreshBrowserState();
       refreshCache(false);
     }
-    if (
-      wasCollapsed && !collapsed &&
-      byId('page-vault').classList.contains('active') &&
-      byId('vault-edit').classList.contains('hidden')
-    ) refreshVault();
+    if (wasCollapsed !== collapsed && byId('page-vault').classList.contains('active')) syncVaultPolling();
   }
 
   function waitForSidebarTransition(sidebar) {
@@ -1748,21 +1745,24 @@
 
   function refreshVault(deferWhileScrolling) {
     if (deferWhileScrolling && sidebarScrolling) return Promise.resolve(null);
+    var timer = vaultTimer;
     return api.invoke('vault:status').then(function (state) {
-      if (deferWhileScrolling && sidebarScrolling) return null;
+      if (timer !== vaultTimer || (deferWhileScrolling && sidebarScrolling)) return null;
       renderVault(state);
       return state;
     }).catch(function (error) {
-      if (deferWhileScrolling && sidebarScrolling) return null;
+      if (timer !== vaultTimer || (deferWhileScrolling && sidebarScrolling)) return null;
       setVaultMessage(errorText(error), true);
     });
   }
 
-  function setVaultEditing(enabled) {
+  function setVaultEditing(enabled, savedState) {
     byId('vault-view').classList.toggle('hidden', enabled);
     byId('vault-edit').classList.toggle('hidden', !enabled);
     byId('btn-vault-edit').textContent = enabled ? t('editing') : t('edit');
     byId('btn-vault-edit').disabled = enabled;
+    if (savedState) renderVault(savedState);
+    syncVaultPolling(!!savedState);
   }
 
   function loadVaultEditor() {
@@ -2134,8 +2134,7 @@
       twofa: byId('vault-twofa').value.trim(),
     };
     api.invoke('vault:save', payload).then(function (state) {
-      renderVault(state);
-      setVaultEditing(false);
+      setVaultEditing(false, state);
       setVaultMessage(t('saved'), false);
     }).catch(function (error) {
       setVaultMessage(errorText(error), true);
@@ -2200,7 +2199,6 @@
     if (gameNewsState && translationSettings) renderGameNews(gameNewsState);
   }).catch(function (error) { setRuntime(errorText(error), true); });
   api.invoke('update:state').then(updateUpdateState);
-  refreshVault();
   refreshNetworkStatus(false);
   refreshGameNews(false);
   function isMiniWindowMode() {
@@ -2210,6 +2208,7 @@
   var windowVisible = true;
   var browserTimer = null;
   var cacheTimer = null;
+  var vaultTimer = null;
   var sidebarSuspended = false;
 
   function restoreSidebarText() {
@@ -2231,6 +2230,7 @@
     // Chromium may expose the first frame before the native restore event.
     if (sidebarSuspended && pageVisible) restoreSidebarText();
     sidebarSuspended = !windowVisible || !pageVisible;
+    syncVaultPolling();
     if (sidebarSuspended) {
       clearInterval(browserTimer);
       clearInterval(cacheTimer);
@@ -2247,6 +2247,23 @@
       if (!sidebarScrolling && !isMiniWindowMode()) refreshCache(false, true);
     }, 15000);
   }
+
+  function syncVaultPolling(alreadyRefreshed) {
+    if (sidebarSuspended || document.body.classList.contains('sidebar-collapsed') ||
+        !byId('page-vault').classList.contains('active') || !byId('vault-edit').classList.contains('hidden')) {
+      clearInterval(vaultTimer);
+      vaultTimer = null;
+      return;
+    }
+    if (vaultTimer !== null) return;
+    vaultTimer = setInterval(function () {
+      if (sidebarScrolling) return;
+      updateTotpProgress();
+      refreshVault(true);
+    }, 1000);
+    if (!alreadyRefreshed) refreshVault();
+  }
+
   document.addEventListener('visibilitychange', syncBrowserPolling);
   api.on('window:visibility', function (visible) {
     windowVisible = visible;
@@ -2263,20 +2280,10 @@
     }
   });
   api.on('window:mini:state', syncBrowserPolling);
+  refreshVault();
   syncBrowserPolling();
   setTimeout(function () { Object.keys(pingFields).forEach(runPing); }, 700);
   setInterval(function () {
     if (!isMiniWindowMode()) refreshGameNews(false);
   }, 30 * 60 * 1000);
-  setInterval(function () {
-    if (
-      !sidebarScrolling && !isMiniWindowMode() &&
-      !document.body.classList.contains('sidebar-collapsed') &&
-      byId('page-vault').classList.contains('active') &&
-      byId('vault-edit').classList.contains('hidden')
-    ) {
-      updateTotpProgress();
-      refreshVault(true);
-    }
-  }, 1000);
 })();
