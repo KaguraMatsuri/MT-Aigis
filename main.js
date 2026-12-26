@@ -91,7 +91,9 @@ const DESKTOP = getDesktopCapabilities(process.platform, process.env, app.comman
 const NATIVE_TITLE_BAR = IS_MAC ? { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 18, y: 16 } } : {
   autoHideMenuBar: true,
 };
-const GAME_URL = DEFAULT_URL;
+// Worktree-only preference. Packaged clients always use the ordinary default.
+const GAME_URL = !app.isPackaged && fs.existsSync(path.join(__dirname, '.user-data', 'aigis-r'))
+  ? 'https://play.games.dmm.co.jp/game/aigis' : DEFAULT_URL;
 const ZOOM_STEP = 0.1;
 const ZOOM_MIN = 0.7;
 const ZOOM_MAX = 2.5;

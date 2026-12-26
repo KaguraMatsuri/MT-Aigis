@@ -10,6 +10,7 @@ const root = path.join(__dirname, '..');
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'mt-aigis-translation-'));
 const source = path.join(scratch, 'application');
 const visible = process.argv.includes('--visible');
+const localR = process.argv.includes('--aigis-r');
 const output = process.env.MT_AIGIS_TEST_OUTPUT || scratch;
 const mac = process.platform === 'darwin';
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -24,6 +25,10 @@ async function until(check, label, timeout = 8000) {
 }
 fs.mkdirSync(output, { recursive: true });
 fs.mkdirSync(source);
+if (localR) {
+  fs.mkdirSync(path.join(source, '.user-data'));
+  fs.writeFileSync(path.join(source, '.user-data', 'aigis-r'), '');
+}
 for (const file of ['main.js', 'preload.js', 'lib', 'resources', 'ui']) {
   fs.cpSync(path.join(root, file), path.join(source, file), { recursive: true });
 }
@@ -102,7 +107,7 @@ const server = http.createServer(async (request, response) => {
   }));
   response.end(JSON.stringify({ choices: [{ finish_reason: 'stop', message: { content: JSON.stringify(result.reverse()) } }] }));
 });
-const gameUrl = 'https://play.games.dmm.com/game/aigisc';
+const gameUrl = localR ? 'https://play.games.dmm.co.jp/game/aigis' : 'https://play.games.dmm.com/game/aigisc';
 const frameUrl = 'https://drc1bk94f7rq8.cloudfront.net/00/html/aigis_all.html';
 const canvas = `<meta charset="utf-8"><style>body{margin:0}canvas{width:960px;height:640px}</style><canvas id="canvas" width="1920" height="1280"></canvas>
 <script>
@@ -209,6 +214,7 @@ async function verify() {
   const game = await until(() => webContents.getAllWebContents().find(w => w.getURL() === gameUrl), 'game');
   const frame = await until(() => game.mainFrame.framesInSubtree.find(f => f.url === frameUrl), 'game frame');
   await until(() => frame.executeJavaScript('!!window.__MT_AIGIS_CLICKER__'), 'canvas');
+  assert.equal(await ui("mtAigis.invoke('browser:state').then(s => s.homeUrl)"), gameUrl);
   assert.equal((await config()).autoNews, false);
   assert.equal((await config()).continuous, false);
   assert.equal((await config()).localOcr, true);
