@@ -1683,9 +1683,7 @@ function createGameView() {
     stopUnitScroll('game');
     releaseGameClickerKey();
   });
-  gameView.webContents.on('before-mouse-event', (_event, mouse) => {
-    if (mouse.type === 'mouseDown') stopUnitScroll();
-  });
+  gameView.webContents.on('before-mouse-event', handleUnitScrollMouse);
   gameView.webContents.on('before-input-event', (event, input) => {
     handleUnitScrollKey(input);
     handleGameClickerKey(input);
@@ -2881,7 +2879,13 @@ function unitScrollAvailable() {
     isGameUrl(gameView.webContents.mainFrame.url);
 }
 
-async function startUnitScroll(direction, source) {
+function handleUnitScrollMouse(event, mouse) {
+  if (mouse.type === 'mouseDown') stopUnitScroll();
+  // Synthetic canvas moves are dispatched in the page, outside this native event.
+  if (mouse.type === 'mouseMove' && unitScrollHold?.keys && unitScrollHold.entry) event.preventDefault();
+}
+
+async function startUnitScroll(direction, source, keys = null) {
   if (!unitScrollAvailable()) return;
   const contents = gameView.webContents;
   const frame = contents.focusedFrame || contents.mainFrame;
@@ -2890,7 +2894,7 @@ async function startUnitScroll(direction, source) {
   const entry = clickerFrames.get(frame) || [...clickerFrames.values()].find(validClickerFrame);
   if (!entry || !validClickerFrame(entry)) return;
   stopUnitScroll();
-  const hold = { source, direction };
+  const hold = { source, direction, keys };
   unitScrollHold = hold;
   try {
     // A release or focus change may win the race with the outer frame's input check.
@@ -2924,18 +2928,30 @@ async function startUnitScroll(direction, source) {
   }
 }
 
+function changeUnitScrollKey(direction, source, type) {
+  // Keep both keys on the current hold so any stop also forgets the fallback.
+  const hold = unitScrollHold?.source === source ? unitScrollHold : null;
+  if (type === 'keyUp') {
+    if (!hold?.keys?.delete(direction) || hold.direction !== direction) return;
+    stopUnitScroll(source);
+    if (hold.keys.size) return startUnitScroll(-direction, source, hold.keys);
+    return;
+  }
+  if (type !== 'keyDown' || hold?.keys?.has(direction)) return;
+  const keys = new Set(hold?.keys);
+  keys.add(direction);
+  return startUnitScroll(direction, source, keys);
+}
+
 function handleUnitScrollKey(input) {
   const settings = currentConfig.unitScroll;
   if (!settings.enabled || !input) return;
   const key = clickerInputCode(input);
   const direction = key === settings.leftKeyCode ? -1 : key === settings.rightKeyCode ? 1 : 0;
   if (!direction) return;
-  if (input.type === 'keyUp') {
-    if (unitScrollHold?.direction === direction) stopUnitScroll('game');
-  } else if (input.type === 'keyDown' && !input.isAutoRepeat && !input.isComposing &&
-    !input.control && !input.meta && !input.alt && !input.shift) {
-    startUnitScroll(direction, 'game');
-  }
+  if (input.type === 'keyDown' && (input.isAutoRepeat || input.isComposing ||
+      input.control || input.meta || input.alt || input.shift)) return;
+  return changeUnitScrollKey(direction, 'game', input.type);
 }
 
 function handleGameClickerKey(input) {
@@ -3983,8 +3999,12 @@ ipcMain.handle('unit-scroll:settings', (event, settings) => {
   return next;
 });
 
-ipcMain.handle('unit-scroll:hold', (event, direction) => {
+ipcMain.handle('unit-scroll:hold', (event, direction, keyType) => {
   if (!isWindowControlSender(event) || ![-1, 0, 1].includes(direction)) return;
+  if (keyType !== undefined) {
+    if (direction) return changeUnitScrollKey(direction, 'toolbar', keyType);
+    return;
+  }
   if (!direction) return stopUnitScroll('toolbar');
   return startUnitScroll(direction, 'toolbar');
 });

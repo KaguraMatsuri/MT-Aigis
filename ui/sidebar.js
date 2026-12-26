@@ -1598,7 +1598,8 @@
         button: byId('btn-unit-' + side), input: byId('unit-' + side + '-key'), cap: byId('unit-' + side + '-cap'),
       };
     });
-    var held = null, revision = 0;
+    var pointerId = null, holdRevision = 0, revision = 0;
+    var heldKeys = new Map();
 
     function render() {
       toggle.checked = settings.enabled;
@@ -1618,17 +1619,31 @@
       });
     }
     function release() {
-      if (!held) return;
-      held = null;
+      if (pointerId === null && !heldKeys.size) return;
+      pointerId = null;
+      heldKeys.clear();
+      holdRevision++;
       api.invoke('unit-scroll:hold', 0).catch(function (error) { setRuntime(errorText(error), true); });
+    }
+    function sendHold(direction, keyType) {
+      var request = ++holdRevision;
+      api.invoke('unit-scroll:hold', direction, keyType).catch(function (error) {
+        if (request !== holdRevision) return;
+        release();
+        setRuntime(errorText(error), true);
+      });
     }
     function press(control, source) {
       if (control.button.disabled || group.hidden || document.querySelector('dialog[open]')) return;
-      held = source;
-      api.invoke('unit-scroll:hold', control.direction).catch(function (error) {
-        if (held === source) release();
-        setRuntime(errorText(error), true);
-      });
+      if (typeof source === 'string') {
+        pointerId = null;
+        heldKeys.set(source, control.direction);
+        sendHold(control.direction, 'keyDown');
+      } else {
+        heldKeys.clear();
+        pointerId = source;
+        sendHold(control.direction);
+      }
     }
     function save(changes) {
       release();
@@ -1660,7 +1675,7 @@
       });
       ['pointerup', 'pointercancel', 'lostpointercapture'].forEach(function (type) {
         control.button.addEventListener(type, function (event) {
-          if (held === event.pointerId) release();
+          if (pointerId === event.pointerId) release();
         });
       });
     });
@@ -1676,7 +1691,11 @@
       press(control, code);
     });
     window.addEventListener('keyup', function (event) {
-      if (event.isTrusted && held === clickerInputCode(event)) release();
+      if (!event.isTrusted) return;
+      var code = clickerInputCode(event);
+      var direction = heldKeys.get(code);
+      if (!heldKeys.delete(code)) return;
+      sendHold(direction, 'keyUp');
     });
     window.addEventListener('blur', release);
     window.addEventListener('pagehide', release);

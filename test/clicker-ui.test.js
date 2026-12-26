@@ -141,7 +141,7 @@ function native(options = {}, driver) {
     context, frame, rootFrame, rootCalls, calls, dialogs, saved, messages,
     async ready() { await context.installGameClicker(frame); },
     async turn() { await new Promise(setImmediate); },
-    invoke(channel, value, sender = 1) { return handlers.get(channel)({ sender: { id: sender } }, value); },
+    invoke(channel, value, sender = 1, ...args) { return handlers.get(channel)({ sender: { id: sender } }, value, ...args); },
     respond(action, sender = 2) { return handlers.get('native-overlay:clicker-respond')({ sender: { id: sender } }, action); },
     keyboardFirstUse() { useWaiter.resolve({ requested: true, disposed: false }); },
     focus(value) { focused = value; }, failSave(value) { failSave = value; },
@@ -305,6 +305,86 @@ test('unit holds use only the active game, release on overlays and reject stale 
   await n.invoke('unit-scroll:hold', 1);
   assert.equal(driver.pending, 0);
   assert.equal(driver.downs.length, 0);
+});
+
+test('unit keys resume the last still-held direction in either release order and never resume after cancellation', async () => {
+  for (const input of ['game', 'toolbar']) {
+    for (const first of [-1, 1]) {
+      const { n, driver } = await integratedClicker();
+      const key = (direction, type = 'keyDown') => input === 'game'
+        ? n.context.handleUnitScrollKey({ type, code: direction < 0 ? 'KeyA' : 'KeyD' })
+        : n.invoke('unit-scroll:hold', direction, 1, type);
+      const expectEdge = direction => {
+        assert.equal(driver.pending, 1);
+        assert.ok(direction < 0 ? driver.events.at(-1).clientX < 48 : driver.events.at(-1).clientX > 912);
+      };
+      for (const released of [first, -first]) {
+        await key(first);
+        await key(-first);
+        expectEdge(-first);
+        await key(released, 'keyUp');
+        await n.turn();
+        expectEdge(-released);
+        await key(-released, 'keyUp');
+        assert.equal(driver.pending, 0);
+      }
+      await key(first);
+      await key(-first);
+      n.context.stopUnitScroll();
+      await key(-first, 'keyUp');
+      await key(first, 'keyUp');
+      assert.equal(driver.pending, 0);
+      assert.equal(driver.downs.length, 0);
+    }
+  }
+});
+
+test('a rapid direction change cannot restart after a late editing check or a pointer takeover', async () => {
+  const { n, driver } = await integratedClicker();
+  const delayed = deferred();
+  n.context.gameView.webContents.focusedFrame = n.rootFrame;
+  n.waitEditing(delayed.promise);
+  const key = (code, type = 'keyDown') => n.context.handleUnitScrollKey({ type, code });
+  key('KeyA');
+  key('KeyD');
+  key('KeyD', 'keyUp');
+  key('KeyA', 'keyUp');
+  delayed.resolve(false);
+  await n.turn();
+  assert.equal(driver.events.length, 0);
+  await n.invoke('unit-scroll:hold', 1, 1, 'keyDown');
+  await n.invoke('unit-scroll:hold', -1);
+  await n.invoke('unit-scroll:hold', 1, 1, 'keyUp');
+  assert.equal(driver.pending, 1);
+  assert.ok(driver.events.at(-1).clientX < 48);
+  await n.invoke('unit-scroll:hold', 0);
+  assert.equal(driver.pending, 0);
+});
+
+test('only active keyboard unit holds suppress game mouse movement and mouse down takes over', async () => {
+  const { n, driver } = await integratedClicker();
+  const mouse = type => {
+    let blocked = false;
+    n.context.handleUnitScrollMouse({ preventDefault() { blocked = true; } }, { type });
+    return blocked;
+  };
+  await n.invoke('unit-scroll:hold', 1, 1, 'bad');
+  await n.invoke('unit-scroll:hold', 1, 2, 'keyDown');
+  assert.equal(driver.pending, 0);
+  assert.equal(mouse('mouseMove'), false);
+  await n.invoke('unit-scroll:hold', -1);
+  assert.equal(mouse('mouseMove'), false);
+  await n.invoke('unit-scroll:hold', 0);
+  for (const input of ['game', 'toolbar']) {
+    if (input === 'game') n.context.handleUnitScrollKey({ type: 'keyDown', code: 'KeyA' });
+    else await n.invoke('unit-scroll:hold', 1, 1, 'keyDown');
+    await n.turn();
+    assert.equal(mouse('mouseMove'), true);
+    assert.equal(mouse('mouseWheel'), false);
+    assert.equal(mouse('mouseDown'), false);
+    assert.equal(driver.pending, 0);
+    assert.equal(mouse('mouseMove'), false);
+  }
 });
 
 test('unit feedback follows internal frame stops and ignores unrelated focus targets', async () => {

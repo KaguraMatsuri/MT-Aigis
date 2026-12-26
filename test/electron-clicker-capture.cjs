@@ -74,11 +74,21 @@ app.whenReady().then(async () => {
   const unitScroll = { enabled: true, leftKeyCode: 'KeyA', rightKeyCode: 'KeyD' };
   ipcMain.handle('window:mini:controls', () => null);
   ipcMain.handle('unit-scroll:settings', (_event, patch) => Object.assign(unitScroll, patch));
-  ipcMain.handle('unit-scroll:hold', async (_event, direction) => {
-    assert.ok([-1, 0, 1].includes(direction));
-    await view.webContents.executeJavaScript(`window.__MT_AIGIS_CLICKER__.setUnitScroll(${direction})`);
-    window.webContents.send('unit-scroll:state', direction);
-  });
+  // Exercise the production hold handler and native mouse filter with the hidden canvas.
+  const main = read('main.js');
+  const frame = view.webContents.mainFrame;
+  const host = {
+    gameView: view, ipcMain, unitScrollHold: null, clickerFrames: new Map([[frame, { frame }]]),
+    unitScrollAvailable: () => unitScroll.enabled, validClickerFrame: entry => entry.frame === frame,
+    isWindowControlSender: event => event.sender === window.webContents,
+    sendToRenderer: (channel, value) => window.webContents.send(channel, value),
+  };
+  require('node:vm').runInNewContext([
+    main.slice(main.indexOf('function stopUnitScroll('), main.indexOf('function unitScrollAvailable(')),
+    main.slice(main.indexOf('function handleUnitScrollMouse('), main.indexOf('function handleUnitScrollKey(')),
+    main.slice(main.indexOf("ipcMain.handle('unit-scroll:hold'"), main.indexOf("ipcMain.handle('telemetry:consent'")),
+  ].join('\n'), host);
+  view.webContents.on('before-mouse-event', host.handleUnitScrollMouse);
   await window.loadFile(path.join(scratch, 'index.html'));
   window.webContents.debugger.attach('1.3');
   await window.webContents.debugger.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true });
@@ -170,6 +180,20 @@ app.whenReady().then(async () => {
       ? "byId('unit-scroll-buttons').nextElementSibling === byId('mini-volume-slot')"
       : "byId('game-volume').closest('.volume-control').nextElementSibling === byId('unit-scroll-buttons')"
     ), true);
+    await clearMoves();
+    await key('rawKeyDown', 'KeyQ');
+    await until(async () => (await moves()).at(-1)?.[0] < 48);
+    await key('rawKeyDown', 'KeyD');
+    await until(async () => (await moves()).at(-1)?.[0] > 912);
+    for (let x = 220; x < 232; x++) view.webContents.sendInputEvent({ type: 'mouseMove', x, y: 180 });
+    await key('keyUp', 'KeyD');
+    await until(async () => (await moves()).at(-1)?.[0] < 48);
+    await until(() => run("byId('btn-unit-left').classList.contains('clicker-held')"));
+    assert.ok((await moves()).every(([, y]) => y > 540));
+    await key('keyUp', 'KeyQ');
+    await until(async () => (await moves()).at(-1)?.[0] === 480);
+    view.webContents.sendInputEvent({ type: 'mouseMove', x: 232, y: 180 });
+    await until(async () => (await moves()).at(-1)?.[1] === 180);
     for (const side of ['left', 'right']) {
       const point = await run(`(() => {
         const rect = byId('btn-unit-${side}').getBoundingClientRect();
