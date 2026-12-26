@@ -168,6 +168,79 @@ test('titles, bodies and screenshots each keep five results and evict only the o
   assert.equal(requests.length, 21);
 });
 
+test('OCR sends only unique Japanese text and places reversed replies at the current boxes', async t => {
+  const { client, requests } = await provider(t);
+  const api = client();
+  const png = Buffer.from('89504e470d0a1a0a', 'hex');
+  const box = (text, x) => ({ text, x, y: 0.1, width: 0.1, height: 0.1 });
+  const lines = [box('神殿', 0), box('123', 0.2), box('ショップ', 0.4), box('神殿', 0.6)];
+  const expected = [box('>神殿', 0), box('>ショップ', 0.4), box('>神殿', 0.6)];
+  let count = 0;
+  const recognize = async () => { count++; return lines; };
+  assert.deepEqual(await api.translateOcrScreenshot(png, recognize), expected);
+  assert.deepEqual(await api.translateOcrScreenshot(png, recognize), expected);
+  assert.equal(count, 1);
+  assert.equal(requests.length, 1);
+  assert.deepEqual(requests[0].rows, [{ id: 0, text: '神殿' }, { id: 1, text: 'ショップ' }]);
+  assert.doesNotMatch(JSON.stringify(requests[0].body), /image_url|base64|data:image/);
+  const changed = Buffer.concat([png, Buffer.from([1])]);
+  assert.deepEqual(await api.translateOcrScreenshot(changed, async () => [box('神殿', 0.4), box('任務', 0.2)]),
+    [box('>神殿', 0.4), box('>任務', 0.2)]);
+  assert.deepEqual(requests[1].rows, [{ id: 0, text: '任務' }]);
+  assert.equal((await api.translateScreenshot(png))[0].text, 'translated');
+  assert.equal(requests[2].rows, null);
+  assert.deepEqual(await api.translateOcrScreenshot(png, recognize), expected);
+  assert.equal(count, 1);
+});
+
+test('failed or cancelled local OCR never uploads images or caches stale translations', async t => {
+  const { client, requests } = await provider(t);
+  const api = client();
+  const png = Buffer.from('89504e470d0a1a0a', 'hex');
+  const line = { text: '任務', x: 0, y: 0, width: 1, height: 1 };
+  for (const result of [[], null, [null], [{ ...line, text: '999' }], [{ ...line, x: NaN }],
+    [{ ...line, width: -1 }], [{ ...line, y: 1 }], [{ ...line, text: '神'.repeat(4001) }], Array(257).fill(line)]) {
+    assert.equal(await api.translateOcrScreenshot(png, async () => result), null);
+  }
+  assert.equal(await api.translateOcrScreenshot(png, async () => { throw new Error('offline'); }), null);
+  const cancel = new AbortController();
+  let received;
+  assert.equal(await api.translateOcrScreenshot(png, async (_, signal) => {
+    received = signal;
+    cancel.abort();
+    return [line];
+  }, cancel.signal), null);
+  assert.equal(received, cancel.signal);
+  assert.equal(requests.length, 0);
+  assert.deepEqual(await api.translateOcrScreenshot(png, async () => [line]), [{ ...line, text: '>任務' }]);
+  assert.equal(requests.length, 1);
+  assert.deepEqual(requests[0].rows, [{ id: 0, text: '任務' }]);
+});
+
+test('OCR retries incomplete or cancelled translations and shares the five-frame limit with images', async t => {
+  const controller = new AbortController();
+  const { client, requests } = await provider(t, (res, rows, index) => {
+    if (index === 1) return res.end(JSON.stringify(completion([])));
+    if (index === 2) controller.abort();
+    res.end(JSON.stringify(completion(rows || [{ id: 0, text: 'ok', x: 0, y: 0, width: 1, height: 1 }])));
+  });
+  const api = client();
+  const png = Buffer.from('89504e470d0a1a0a', 'hex');
+  const line = { text: '任務', x: 0, y: 0, width: 1, height: 1 };
+  let attempts = 0;
+  const recognize = async () => { attempts++; return [line]; };
+  assert.equal(await api.translateOcrScreenshot(png, recognize), null);
+  assert.equal(await api.translateOcrScreenshot(png, recognize, controller.signal), null);
+  assert.deepEqual(await api.translateOcrScreenshot(png, recognize), [line]);
+  for (let i = 0; i < 5; i++) {
+    assert.ok(await api.translateScreenshot(Buffer.concat([png, Buffer.from([i])])));
+  }
+  assert.deepEqual(await api.translateOcrScreenshot(png, recognize), [line]);
+  assert.equal(attempts, 4);
+  assert.equal(requests.length, 9);
+  assert.deepEqual(requests.at(-1).rows, [{ id: 0, text: '任務' }]);
+});
+
 test('invalid and late screenshot responses never poison the next attempt', async t => {
   const controller = new AbortController();
   const png = Buffer.from('89504e470d0a1a0a', 'hex');
