@@ -16,37 +16,88 @@
     dialog.setAttribute('aria-describedby', 'native-overlay-body');
   }
 
-  function groupDialogueRows(lines, aspect) {
-    // Providers can return rows out of order. Only reorder text inside a
-    // paragraph, preserving the stacking order of unrelated labels.
-    var rows = lines.slice().sort(function (a, b) { return a.y - b.y; });
-    var merged = new Map();
-    for (var i = 1; i < rows.length; i++) {
-      var upper = rows[i - 1];
-      var lower = rows[i];
-      var height = Math.min(upper.height, lower.height);
-      var step = lower.y - upper.y;
-      // Require distinct baselines with overlapping boxes. Compare the
-      // original neighbours, never the height of the entire paragraph.
-      if (step < upper.height * 0.5 || step + Number.EPSILON >= upper.height ||
-          Math.max(upper.height, lower.height) > height * 1.25 ||
-          Math.abs(upper.x - lower.x) * aspect > height * 0.25) continue;
-      // A wide leading row distinguishes dialogue from columns and menus.
-      // The final row may be shorter, but not a button-sized label.
-      if (upper.width < 0.5 || upper.width * aspect < upper.height * 8 ||
-          lower.width * aspect < lower.height * 6 ||
-          upper.text.includes('\n') || lower.text.includes('\n')) continue;
-      var block = merged.get(upper) || upper;
+  function sameColumn(a, b) {
+    return a.x + a.width > b.x + Number.EPSILON && b.x + b.width > a.x + Number.EPSILON;
+  }
+
+  function overlaps(a, b) {
+    return sameColumn(a, b) && a.y + a.height > b.y + Number.EPSILON && b.y + b.height > a.y + Number.EPSILON;
+  }
+
+  function sameDialogue(upper, lower, aspect) {
+    var step = lower.y - upper.y;
+    var height = Math.min(upper.height, lower.height);
+    // OCR may indent a line or give the last line a deeper box. Compare
+    // adjacent baselines, never the height of the combined paragraph.
+    if (step < upper.height * 0.5 || step + Number.EPSILON >= upper.height ||
+        upper.height > lower.height * 1.25 || lower.height > upper.height + step ||
+        Math.abs(upper.x - lower.x) * aspect > height * 0.5) return false;
+    return upper.width >= 0.5 && upper.width * aspect >= upper.height * 8 &&
+      lower.width * aspect >= lower.height * 6 &&
+      !upper.text.includes('\n') && !lower.text.includes('\n');
+  }
+
+  function groupDialogueRows(rows, aspect) {
+    var grouped = [];
+    for (var lower of rows) {
+      // A label in a separate column may fall between two dialogue rows.
+      var index = grouped.findLastIndex(function (row) { return sameColumn(row, lower); });
+      var block = grouped[index];
+      if (!block || !sameDialogue(block.lastRow || block, lower, aspect)) {
+        grouped.push(lower);
+        continue;
+      }
       var left = Math.min(block.x, lower.x);
-      merged.set(upper, null);
-      merged.set(lower, {
+      var merged = {
         text: block.text + '\n' + lower.text,
+        lastRow: lower,
         x: left, y: block.y,
         width: Math.max(block.x + block.width, lower.x + lower.width) - left,
         height: lower.y + lower.height - block.y,
+      };
+      // A shorter last line can leave a button beside the dialogue.
+      var coversControl = rows.some(function (other) {
+        return overlaps(merged, other) && !overlaps(block, other) && !overlaps(lower, other);
       });
+      if (coversControl) grouped.push(lower);
+      else grouped[index] = merged;
     }
-    return lines.map(function (line) { return merged.has(line) ? merged.get(line) : line; }).filter(Boolean);
+    return grouped;
+  }
+
+  function arrangeRows(lines, aspect) {
+    // Work on copies: the same OCR result may be displayed again from cache.
+    var ordered = lines.map(function (line) {
+      return { text: line.text, x: line.x, y: line.y,
+        width: Math.min(1 - line.x, line.width), height: Math.min(1 - line.y, line.height) };
+    }).sort(function (a, b) { return a.y - b.y || a.x - b.x; });
+    var rows = groupDialogueRows(ordered, aspect);
+    // Move each collision down just far enough. A wide box can span several
+    // columns, so its nearest neighbour need not be the previous row.
+    for (var i = 0; i < rows.length; i++) {
+      var row = rows[i];
+      var above = 0;
+      for (var j = 0; j < i; j++) {
+        var previous = rows[j];
+        if (!sameColumn(row, previous)) continue;
+        row.y = Math.max(row.y, previous.y + previous.height);
+        above = Math.max(above, previous.required);
+      }
+      row.required = above + row.height;
+    }
+    // Push overflow back up. Only when the boxes alone exceed the entire
+    // column do they share its height and use the existing scroll behaviour.
+    for (var k = rows.length - 1; k >= 0; k--) {
+      var current = rows[k];
+      var bottom = 1;
+      for (var n = k + 1; n < rows.length; n++) {
+        if (sameColumn(current, rows[n])) bottom = Math.min(bottom, rows[n].y);
+      }
+      current.minHeight = current.height * Math.min(1, bottom / current.required);
+      current.y = Math.max(0, Math.min(current.y, bottom - current.minHeight));
+      current.maxHeight = bottom - current.y;
+    }
+    return rows;
   }
 
   function renderTranslation(state) {
@@ -59,25 +110,16 @@
         [line.x, line.y, line.width, line.height].every(Number.isFinite) &&
         line.x >= 0 && line.y >= 0 && line.x < 1 && line.y < 1 && line.width > 0 && line.height > 0;
     });
-    visible = groupDialogueRows(visible, state.aspect);
-    for (var line of visible) {
+    for (var line of arrangeRows(visible, state.aspect)) {
       var block = document.createElement('div');
       block.textContent = line.text;
-      var width = Math.min(1 - line.x, line.width);
-      var height = Math.min(1 - line.y, line.height);
+      var width = line.width;
+      var height = line.height;
       block.style.left = (line.x * 100) + '%';
       block.style.top = (line.y * 100) + '%';
       block.style.width = (width * 100) + '%';
-      // Use spare space below a short label for wrapping, stopping before
-      // the next row in its column or the lower edge of the image.
-      var bottom = 1;
-      for (var next of visible) {
-        if (next.y > line.y && next.x < line.x + width && next.x + next.width > line.x) {
-          bottom = Math.min(bottom, next.y);
-        }
-      }
-      block.style.minHeight = (height * 100) + '%';
-      block.style.maxHeight = (Math.max(height, bottom - line.y) * 100) + '%';
+      block.style.minHeight = (line.minHeight * 100) + '%';
+      block.style.maxHeight = (line.maxHeight * 100) + '%';
       // Size to the available area in image-relative units. Very long translations
       // can scroll within their box instead of covering neighbouring controls.
       var rows = line.text.split('\n').length;

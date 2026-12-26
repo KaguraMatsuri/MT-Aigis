@@ -62,6 +62,79 @@ test('successive rows compare with their immediate neighbour, not the combined h
   assert.equal(blocks[0].textContent, rows.map(r => r.text).join('\n'));
 });
 
+test('offset dialogue with a taller second row sorts below the speaker for every input order', () => {
+  const speaker = row('name', 32, 547.5, 145, 28);
+  const first = row('first', 41, 577, 539, 28);
+  const second = row('second', 30, 593.5, 740, 42.5);
+  for (const order of [
+    [speaker, first, second], [speaker, second, first], [first, second, speaker],
+    [first, speaker, second], [second, speaker, first], [second, first, speaker],
+  ]) {
+    const blocks = render(Object.freeze(order));
+    assert.deepEqual(blocks.map(b => b.textContent), ['name', 'first\nsecond']);
+    assert.deepEqual(bounds(blocks[0]), [32, 548, 145, 28]);
+    assert.deepEqual(bounds(blocks[1]), [30, 577, 740, 59]);
+  }
+});
+
+test('independent labels stack only in the affected column and preserve room for wrapping', () => {
+  const blocks = render([
+    row('third', 10, 170, 160, 35), row('right', 190, 145, 130, 50),
+    row('first', 10, 130, 180, 30), row('second', 15, 145, 165, 30),
+    row('separate', 12, 300, 100, 30),
+  ]);
+  const byText = Object.fromEntries(blocks.map(b => [b.textContent, b]));
+  assert.deepEqual(bounds(byText.first), [10, 130, 180, 30]);
+  assert.deepEqual(bounds(byText.second), [15, 160, 165, 30]);
+  assert.deepEqual(bounds(byText.third), [10, 190, 160, 35]);
+  assert.deepEqual(bounds(byText.right), [190, 145, 130, 50]);
+  assert.deepEqual(bounds(byText.separate), [12, 300, 100, 30]);
+  assert.equal(Math.round(parseFloat(byText.third.style.maxHeight) * 6.6), 110);
+});
+
+test('bottom overflow pushes the intersecting rows up across both columns', () => {
+  const rows = [
+    row('a', 30, 560, 250, 40), row('b', 490, 566, 260, 38),
+    row('wide', 150, 588, 520, 48), row('menu', 810, 600, 100, 54),
+    row('c', 40, 619, 160, 35), row('d', 590, 624, 190, 30),
+  ];
+  for (const order of [rows, rows.slice().reverse()]) {
+    const positions = Object.fromEntries(render(order).map(b => [b.textContent, bounds(b)[1]]));
+    assert.deepEqual(positions, { a: 537, b: 539, wide: 577, menu: 600, c: 625, d: 630 });
+  }
+});
+
+test('a short last line does not extend the dialogue background over an adjacent button', () => {
+  const blocks = render([
+    row('first', 30, 500, 760, 40), row('second', 30, 530, 350, 40),
+    row('button', 570, 546, 150, 28),
+  ]);
+  assert.deepEqual(blocks.map(bounds), [[30, 500, 760, 40], [30, 540, 350, 40], [570, 546, 150, 28]]);
+});
+
+test('a label in another column does not split a paragraph or move with it', () => {
+  const blocks = render([
+    row('second', 30, 530, 510, 40), row('menu', 720, 520, 150, 28),
+    row('first', 30, 500, 580, 40), row('last', 30, 560, 350, 40),
+  ]);
+  assert.deepEqual(blocks.map(b => b.textContent), ['first\nsecond\nlast', 'menu']);
+  assert.deepEqual(blocks.map(bounds), [[30, 500, 580, 100], [720, 520, 150, 28]]);
+});
+
+test('oversized stacks keep every scrollable label within the image', () => {
+  const blocks = render([row('a', 30, 0, 180, 300), row('b', 30, 100, 180, 300), row('c', 30, 200, 180, 300)]);
+  assert.equal(blocks.length, 3);
+  let bottom = 0;
+  for (const b of blocks) {
+    const y = parseFloat(b.style.top);
+    const min = parseFloat(b.style.minHeight);
+    const max = parseFloat(b.style.maxHeight);
+    assert.ok(y >= bottom - 1e-9 && min > 0 && min <= max + 1e-9);
+    bottom = y + max;
+    assert.ok(bottom <= 100 + 1e-9);
+  }
+});
+
 test('separate columns, distinct labels, menu items, uneven heights and separated rows stay independent', () => {
   for (const rows of [
     [row('left', 30, 510, 420), row('right', 500, 511, 420)],
