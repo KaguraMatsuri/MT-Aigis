@@ -156,6 +156,31 @@ async function smoke() {
   debuggerSession.attach();
   try {
     await debuggerSession.sendCommand('Emulation.setEmulatedMedia', {
+      features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }],
+    });
+    const sendWindowEvent = async (channel, value) => {
+      await run(`window.afterWindowEvent = new Promise(resolve => {
+        const off = mtAigis.on(${JSON.stringify(channel)}, () => {
+          off();
+          const page = document.querySelector('.page.active');
+          resolve([page.id, getComputedStyle(page).opacity, page.querySelector('h2').textContent]);
+        });
+      }); void 0`);
+      window.webContents.send(channel, value);
+      return run('window.afterWindowEvent');
+    };
+    await sendWindowEvent('window:visibility', true);
+    const heading = await run("document.querySelector('#page-game h2').textContent");
+    assert.ok(heading);
+    await sendWindowEvent('window:mini:state', { opacity: 100, revealOnHover: false });
+    assert.equal(await run("getComputedStyle(document.getElementById('sidebar')).display"), 'none');
+    assert.deepEqual(await sendWindowEvent('window:mini:state', null), ['page-game', '1', heading]);
+    await run("document.querySelector('.tab[data-page=settings]').click()");
+    assert.equal(await run("getComputedStyle(document.getElementById('page-settings')).animationName"), 'page-in');
+    await sendWindowEvent('window:visibility', false);
+    await run("document.querySelector('.tab[data-page=game]').click()");
+    assert.deepEqual(await sendWindowEvent('window:visibility', true), ['page-game', '1', heading]);
+    await debuggerSession.sendCommand('Emulation.setEmulatedMedia', {
       features: [{ name: 'prefers-reduced-motion', value: 'reduce' }],
     });
     await run("document.querySelector('.tab[data-page=settings]').click()");

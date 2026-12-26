@@ -2210,8 +2210,28 @@
   var windowVisible = true;
   var browserTimer = null;
   var cacheTimer = null;
+  var sidebarSuspended = false;
+
+  function restoreSidebarText() {
+    // Hidden tabs can resume at frame zero. A mini window also removes the
+    // sidebar from layout, which restarts page-in when it becomes visible.
+    var page = document.querySelector('.page.active');
+    for (var animation of page.getAnimations()) {
+      if (animation.animationName === 'page-in') animation.finish();
+    }
+    if (!document.body.classList.contains('sidebar-collapsed')) {
+      for (var transition of document.querySelector('.sidebar-content').getAnimations()) {
+        if (transition.transitionProperty === 'opacity') transition.finish();
+      }
+    }
+  }
+
   function syncBrowserPolling() {
-    if (!windowVisible || document.visibilityState === 'hidden' || isMiniWindowMode()) {
+    var pageVisible = document.visibilityState !== 'hidden' && !isMiniWindowMode();
+    // Chromium may expose the first frame before the native restore event.
+    if (sidebarSuspended && pageVisible) restoreSidebarText();
+    sidebarSuspended = !windowVisible || !pageVisible;
+    if (sidebarSuspended) {
       clearInterval(browserTimer);
       clearInterval(cacheTimer);
       browserTimer = cacheTimer = null;

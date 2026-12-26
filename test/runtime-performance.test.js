@@ -266,7 +266,7 @@ function uiHarness() {
       const classes = new Set(id === 'page-game' ? ['active'] : []);
       let text = '';
       nodes.set(id, {
-        id, writes: 0, disabled: false, dataset: {}, matches: () => false,
+        id, writes: 0, disabled: false, dataset: {}, matches: () => false, getAnimations: () => [],
         get textContent() { return text; }, set textContent(value) { text = value; this.writes++; },
         classList: { contains: k => classes.has(k), remove: k => classes.delete(k),
           toggle(k, value) { if (value) classes.add(k); else classes.delete(k); } },
@@ -276,6 +276,11 @@ function uiHarness() {
     return nodes.get(id);
   }
   const document = { visibilityState: 'visible', body: node('body'),
+    querySelector(selector) {
+      if (selector === '.page.active') return this.querySelectorAll('.page').find(page => page.classList.contains('active'));
+      if (selector === '.sidebar-content') return node('sidebar-content');
+      assert.fail(selector);
+    },
     querySelectorAll(selector) { return selector === '.page' ? ['game', 'vault', 'settings'].map(p => node('page-' + p)) : []; } };
   const context = vm.createContext({
     document, byId: node, sidebarScrolling: false, pingTasks: {}, networkStatus: null, networkStatusTask: null,
@@ -408,6 +413,31 @@ test('refreshes visible controls and cache on reveal only in the regular layout'
   h.document.body.classList.toggle('mini-window-page', false);
   onVisibility(); await turn();
   assert.deepEqual(h.calls, ['browser:state', 'cache:stats']);
+});
+
+test('the first restored frame shows sidebar text without finishing unrelated or foreground animations', () => {
+  for (const nativeFirst of [false, true]) {
+    const h = pollingHarness(), finished = [];
+    const page = h.node('page-game');
+    const entry = { animationName: 'page-in', finish() { finished.push('page'); } };
+    const opacity = { transitionProperty: 'opacity', finish() { finished.push('opacity'); } };
+    const unrelated = { animationName: 'reload-turn', transitionProperty: 'transform', finish: assert.fail };
+    page.getAnimations = () => finished.includes('page') ? [unrelated] : [entry, unrelated];
+    h.node('sidebar-content').getAnimations = () => finished.includes('opacity') ? [unrelated] : [opacity, unrelated];
+    h.emit('window:visibility', true);
+    assert.deepEqual(finished, []);
+    h.document.visibilityState = 'hidden';
+    h.emit('visibilitychange');
+    h.emit('window:visibility', false);
+    if (nativeFirst) h.emit('window:visibility', true);
+    assert.deepEqual(finished, []);
+    h.document.visibilityState = 'visible';
+    h.emit('visibilitychange');
+    assert.deepEqual(finished, ['page', 'opacity']);
+    if (!nativeFirst) h.emit('window:visibility', true);
+    assert.deepEqual(finished, ['page', 'opacity']);
+    assert.equal(h.timers.size, 2);
+  }
 });
 
 test('a delayed native restore or focus resumes the sidebar once without reviving a hidden window', async () => {
