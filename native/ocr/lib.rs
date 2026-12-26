@@ -82,8 +82,8 @@ impl<'a> Frame<'a> {
     fn map_size(&self) -> (usize, usize) {
         let longest = self.width.max(self.height);
         // Give tiny game windows more detector pixels without enlarging normal screenshots.
-        let scale = if longest < 640 {
-            1.5
+        let scale = if longest < 720 {
+            (DET_SIDE as f32 / longest as f32).min(1.5)
         } else {
             DET_SIDE as f32 / longest.max(DET_SIDE) as f32
         };
@@ -102,9 +102,20 @@ impl<'a> Frame<'a> {
         self.resize(full, w, h, w, [0.485, 0.456, 0.406], [0.229, 0.224, 0.225])
     }
 
-    pub fn recognizer_input(&self, region: Region) -> Option<Input> {
+    pub fn recognizer_input(&self, mut region: Region) -> Option<Input> {
         if region.left + region.width > self.width || region.top + region.height > self.height {
             return None;
+        }
+        // Retain punctuation and small kana on downscaled dialogue. Only extend
+        // the recognition crop, leaving the original overlay bounds unchanged.
+        if region.height <= REC_HEIGHT / 2 && region.width > region.height * 7 {
+            let dy = usize::from(region.height <= REC_HEIGHT / 3);
+            let right = (region.left + region.width + 2).min(self.width);
+            let bottom = (region.top + region.height + dy).min(self.height);
+            region.left = region.left.saturating_sub(2);
+            region.top = region.top.saturating_sub(dy);
+            region.width = right - region.left;
+            region.height = bottom - region.top;
         }
         let w = (region.width * REC_HEIGHT)
             .div_ceil(region.height)

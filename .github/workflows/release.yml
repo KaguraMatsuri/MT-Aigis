@@ -87,6 +87,7 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
+      - run: cargo test --locked --manifest-path native/ocr/Cargo.toml --target-dir build/ocr-target
       - run: npm test
       - run: npm run test:desktop
       - name: Build macOS DMG and ZIP
@@ -110,6 +111,7 @@ jobs:
           trap 'rm -rf "$scratch"' EXIT
           ditto -x -k "$zip" "$scratch/zip"
           codesign --verify --deep --strict "$scratch/zip/MT-Aigis.app"
+          node test/ocr-smoke.cjs "$scratch/zip/MT-Aigis.app/Contents/Resources/ocr"
           mkdir "$scratch/dmg"
           hdiutil attach "$dmg" -readonly -nobrowse -mountpoint "$scratch/dmg"
           trap 'hdiutil detach "$scratch/dmg"; rm -rf "$scratch"' EXIT
@@ -140,6 +142,10 @@ jobs:
       - name: Run the desktop smoke test on the native architecture
         if: matrix.arch != 'ia32'
         run: npm run test:desktop
+      - shell: pwsh
+        run: |
+          $targets = @{ x64 = 'x86_64'; arm64 = 'aarch64'; ia32 = 'i686' }
+          rustup target add "$($targets['${{ matrix.arch }}'])-pc-windows-msvc"
       - name: Build and sign Windows installer
         env:
           WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
@@ -188,6 +194,8 @@ jobs:
           $installed = Get-ChildItem -LiteralPath $location -Filter 'MT-Aigis*.exe'
           $uninstaller = Get-ChildItem -LiteralPath $location -Filter 'Uninstall *.exe'
           if (@($installed).Count -ne 1 -or @($uninstaller).Count -ne 1) { throw 'NSIS install is incomplete.' }
+          node test/ocr-smoke.cjs (Join-Path $location 'resources/ocr')
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $removed = Start-Process -FilePath $uninstaller.FullName -ArgumentList '/S' -Wait -PassThru
           if ($removed.ExitCode -ne 0 -or (Test-Path -LiteralPath $installed.FullName)) { throw 'NSIS uninstall failed.' }
       - uses: actions/upload-artifact@v4
@@ -211,6 +219,7 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y binutils fakeroot zstd libarchive-tools xvfb xauth
       - run: xvfb-run --auto-servernum npm run test:desktop
       - run: npm run dist:linux
+      - run: node test/ocr-smoke.cjs dist/linux-unpacked/resources/ocr
       - name: Verify and stage Linux release assets
         run: |
           set -euo pipefail

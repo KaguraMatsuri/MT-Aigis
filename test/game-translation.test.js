@@ -217,6 +217,50 @@ test('failed or cancelled local OCR never uploads images or caches stale transla
   assert.deepEqual(requests[0].rows, [{ id: 0, text: '任務' }]);
 });
 
+test('the bundled OCR worker owns geometry and receives only pixels over stdin', async t => {
+  const path = require('node:path');
+  const { Writable } = require('node:stream');
+  const { client, requests } = await provider(t, (res, rows) => {
+    const result = rows.map(({ id, text }) => ({ id, text: '>' + text, x: 0, y: 0, width: 1, height: 1 }));
+    res.end(JSON.stringify(completion(result.reverse())));
+  });
+  const api = client({ apiKey: 'test-key' });
+  const png = Buffer.from('89504e470d0a1a0a', 'hex');
+  const signal = new AbortController().signal;
+  const lines = [
+    { text: '交換所', x: 0.1, y: 0.2, width: 0.2, height: 0.15 },
+    { text: '神殿', x: 0.2, y: 0.8, width: 0.18, height: 0.12 },
+  ];
+  const output = [new Error('missing worker'), 'invalid JSON', JSON.stringify(lines)];
+  const inputs = [];
+  const call = t.mock.method(require('node:child_process'), 'execFile', (_file, _args, _options, done) => ({
+    stdin: new Writable({ write(chunk, _encoding, callback) {
+      inputs.push(chunk);
+      const value = output.shift();
+      if (value instanceof Error) done(value);
+      else done(null, value);
+      callback();
+    } }),
+  }));
+  assert.equal(await api.translateOcrScreenshot(png, undefined, AbortSignal.abort()), null);
+  assert.equal(call.mock.callCount(), 0);
+  assert.equal(await api.translateOcrScreenshot(png), null);
+  assert.equal(await api.translateOcrScreenshot(png), null);
+  assert.equal(requests.length, 0);
+  const translated = await api.translateOcrScreenshot(png, undefined, signal);
+  assert.deepEqual(translated, lines.map(line => ({ ...line, text: '>' + line.text })));
+  assert.deepEqual(requests[0].rows, lines.map(({ text }, id) => ({ id, text })));
+  assert.deepEqual(inputs, [png, png, png]);
+  const [file, args, options] = call.mock.calls[2].arguments;
+  const windows = process.platform === 'win32';
+  assert.ok(path.isAbsolute(file));
+  assert.equal(file, path.join(options.cwd, windows ? 'mt-ocr.exe' : 'mt-ocr'));
+  assert.deepEqual(args, []);
+  assert.deepEqual(options.env, windows ? { SystemRoot: process.env.SystemRoot } : {});
+  assert.equal(options.windowsHide, true);
+  assert.equal(options.signal, signal);
+});
+
 test('OCR retries incomplete or cancelled translations and shares the five-frame limit with images', async t => {
   const controller = new AbortController();
   const { client, requests } = await provider(t, (res, rows, index) => {

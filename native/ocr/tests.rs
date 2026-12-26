@@ -60,6 +60,30 @@ fn anchored_boxes_survive_resizing_and_edge_clipping() {
 }
 
 #[test]
+fn small_dialogue_has_context_without_moving_the_overlay() {
+    let pixels = vec![0; 660 * 440 * 3];
+    let frame = Frame::new(&pixels, 660, 440, 3).unwrap();
+    assert_eq!(frame.map_size(), (960, 640));
+    let line = Region {
+        left: 0,
+        top: 0,
+        width: 150,
+        height: 16,
+    };
+    // At the upper left only the right and bottom margins fit.
+    let crop = frame.recognizer_input(line).unwrap();
+    let w = (152usize * REC_HEIGHT).div_ceil(17);
+    assert_eq!(crop.shape, [1, 3, REC_HEIGHT, w.next_multiple_of(32)]);
+    assert_eq!(frame.normalized(line), [0., 0., 150. / 660., 16. / 440.]);
+    let opposite = Region {
+        left: 510,
+        top: 424,
+        ..line
+    };
+    assert_eq!(frame.recognizer_input(opposite).unwrap().shape, crop.shape);
+}
+
+#[test]
 fn joins_nearby_fragments_but_preserves_dialogue_lines_and_buttons() {
     let r = |left, top, width| Region {
         left,

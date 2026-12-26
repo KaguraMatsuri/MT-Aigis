@@ -10,6 +10,7 @@
   "scripts": {
     "test": "node --test test/*.test.js",
     "test:desktop": "node test/electron-desktop-smoke.cjs",
+    "ocr:build": "node scripts/prepare-ocr.js",
     "start": "electron .",
     "release:manifest": "node scripts/prepare-release-manifest.js dist/latest-mac.yml",
     "release:verify": "node scripts/verify-release-artifacts.js dist/latest-mac.yml dist",
@@ -22,7 +23,10 @@
   },
   "devDependencies": {
     "electron": "45.7.0",
-    "electron-builder": "^26.15.3"
+    "electron-builder": "^26.15.3",
+    "js-yaml": "4.3.2",
+    "tar": "7.5.22",
+    "unzipper": "0.12.5"
   },
   "build": {
     "appId": "com.matsuri.mt-aigis",
@@ -35,6 +39,17 @@
     },
     "artifactName": "MT-Aigis-${version}-${arch}.${ext}",
     "asar": true,
+    "beforePack": "scripts/prepare-ocr.js",
+    "extraResources": [
+      {
+        "from": "build/ocr/${os}-${arch}",
+        "to": "ocr",
+        "filter": [
+          "mt-ocr", "mt-ocr.exe", "libonnxruntime.dylib", "libonnxruntime.so", "onnxruntime.dll",
+          "det.onnx", "rec.onnx", "keys.json", "licenses/*.txt"
+        ]
+      }
+    ],
     "afterPack": "scripts/after-pack.js",
     "directories": {
       "output": "dist"
@@ -61,6 +76,7 @@
       "!**/desktop-key.enc"
     ],
     "mac": {
+      "signIgnore": "/Contents/Resources/ocr/(det|rec)\\.onnx$",
       "category": "public.app-category.games",
       "icon": "resources/MT-Aigis.icon",
       "bundleVersion": "1.8.0",
