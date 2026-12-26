@@ -81,6 +81,7 @@ async function smoke() {
   const config = await run("window.mtAigis.invoke('config:get')");
   const mac = process.platform === 'darwin';
   assert.equal(config.desktop.platform, process.platform);
+  assert.equal(window.webContents.getBackgroundThrottling(), !mac);
   assert.equal(config.storage.healthy, true);
   if (process.env.MT_AIGIS_TEST_STORAGE) {
     assert.equal(config.storage.backend, process.env.MT_AIGIS_TEST_STORAGE);

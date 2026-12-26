@@ -471,6 +471,7 @@ test('the first restored frame shows sidebar text without finishing unrelated or
 
 test('a delayed native restore or focus resumes the sidebar once without reviving a hidden window', async () => {
   const h = pollingHarness();
+  h.context.IS_MAC = false;
   h.context.setImmediate = setImmediate;
   let minimized = true;
   const window = Object.assign(new EventEmitter(), {
@@ -501,15 +502,21 @@ test('a delayed native restore or focus resumes the sidebar once without revivin
 
 test('native hide and minimize stop sidebar polling even if the page reports visible', async () => {
   const h = pollingHarness();
+  h.context.IS_MAC = true;
   const window = new EventEmitter();
+  const throttling = [];
   let visible = false, minimized = false;
   window.isVisible = () => visible;
   window.isMinimized = () => minimized;
   window.isDestroyed = () => false;
-  window.webContents = Object.assign(new EventEmitter(), { isDestroyed: () => false, send: h.emit });
+  window.webContents = Object.assign(new EventEmitter(), {
+    isDestroyed: () => false, send: h.emit,
+    setBackgroundThrottling: value => throttling.push(value),
+  });
   vm.runInContext(section(main, 'function trackWindowVisibility(', 'function createWindow('), h.context);
   h.context.trackWindowVisibility(window);
   window.webContents.emit('did-finish-load');
+  assert.deepEqual(throttling, [false]);
   assert.equal(h.timers.size, 0);
   visible = true;
   window.emit('show');
@@ -541,6 +548,9 @@ test('native hide and minimize stop sidebar polling even if the page reports vis
   h.emit('window:mini:state', null);
   assert.deepEqual(h.calls, ['browser:state', 'cache:stats']);
   assert.equal(h.timers.size, 2);
+  assert.deepEqual(throttling, [false]);
+  window.webContents.emit('did-finish-load');
+  assert.deepEqual(throttling, [false, false]);
 });
 
 test('coalesces repeated UI probe clicks before IPC and allows retries after rejection', async () => {

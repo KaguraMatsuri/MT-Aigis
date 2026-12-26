@@ -1243,7 +1243,7 @@ function updateDesktopWindowMinimum() {
 }
 
 function trackWindowVisibility(window) {
-  // The game runs unthrottled, so the page may still report "visible" when hidden.
+  // Native visibility still pauses polling when the page reports "visible".
   let lastVisible;
   function sync() {
     if (window.isDestroyed() || window.webContents.isDestroyed()) return;
@@ -1262,6 +1262,8 @@ function trackWindowVisibility(window) {
   window.webContents.on('did-finish-load', () => {
     lastVisible = undefined;
     sync();
+    // Keep the UI drawing alongside the game throughout macOS Dock animations.
+    if (IS_MAC) window.webContents.setBackgroundThrottling(false);
   });
 }
 
