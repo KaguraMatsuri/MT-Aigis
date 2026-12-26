@@ -1433,8 +1433,8 @@ body.sidebar-collapsed .game-actions .volume-control {
 }
 
 #unit-scroll-buttons button:enabled:hover { background: var(--surface-hover); }
-#unit-scroll-buttons button:active,
-#unit-scroll-buttons button.clicker-held {
+#unit-scroll-buttons button:enabled:is(:active, .clicker-held) {
+  transform: none;
   color: var(--surface);
   background: var(--accent);
 }

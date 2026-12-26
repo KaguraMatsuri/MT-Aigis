@@ -45,7 +45,11 @@ function finish(error) {
 
 app.whenReady().then(async () => {
   window = new BrowserWindow({ show: false, width: 1320, height: 760,
-    webPreferences: { preload: path.join(root, 'preload.js'), contextIsolation: true, sandbox: false, nodeIntegration: false, backgroundThrottling: false } });
+    webPreferences: {
+      // Hidden Linux windows can stop advancing CSS transitions under Xvfb.
+      offscreen: process.platform === 'linux', preload: path.join(root, 'preload.js'),
+      contextIsolation: true, sandbox: false, nodeIntegration: false, backgroundThrottling: false,
+    } });
   view = new WebContentsView({ webPreferences: { sandbox: true, backgroundThrottling: false } });
   window.contentView.addChildView(view);
   view.setBounds({ x: 0, y: 48, width: 960, height: 640 });
@@ -101,6 +105,7 @@ app.whenReady().then(async () => {
     ${translations}
     ${translate}
     ${source.slice(start, end)}
+    document.body.toggleAttribute('data-native-frame', ${process.platform !== 'darwin'});
     byId('page-game').classList.remove('active'); byId('page-settings').classList.add('active');
     installClickerControls(); renderClicker(${JSON.stringify(state)});
     installUnitScrollControls(${JSON.stringify(unitScroll)}, false);
@@ -194,18 +199,43 @@ app.whenReady().then(async () => {
     await until(async () => (await moves()).at(-1)?.[0] === 480);
     view.webContents.sendInputEvent({ type: 'mouseMove', x: 232, y: 180 });
     await until(async () => (await moves()).at(-1)?.[1] === 180);
-    for (const side of ['left', 'right']) {
-      const point = await run(`(() => {
-        const rect = byId('btn-unit-${side}').getBoundingClientRect();
-        return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
-      })()`);
-      const mouse = (type, at, buttons) => window.webContents.debugger.sendCommand('Input.dispatchMouseEvent',
-        { type, ...at, button: 'left', buttons, clickCount: 1 });
-      await verifyHold(side, () => mouse('mousePressed', point, 1), async () => {
-        await mouse('mouseMoved', { x: 10, y: 10 }, 1);
-        await mouse('mouseReleased', { x: 10, y: 10 }, 0);
-      });
+    for (const theme of ['light', 'dark']) {
+      nativeTheme.themeSource = theme;
+      await until(() => run(`matchMedia('(prefers-color-scheme: ${theme})').matches &&
+        !document.documentElement.getAnimations().length`));
+      for (const side of ['left', 'right']) await verifyButtonHold(side, mini, theme);
     }
+  }
+  async function verifyButtonHold(side, mini, theme) {
+    const { point, width, height } = await run(`(() => {
+      const rect = byId('btn-unit-${side}').getBoundingClientRect();
+      return { point: { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 },
+        width: rect.width, height: rect.height };
+    })()`);
+    const mouse = (type, at, buttons) => window.webContents.debugger.sendCommand('Input.dispatchMouseEvent',
+      { type, ...at, button: 'left', buttons, clickCount: 1 });
+    async function checkHeld(active) {
+      await until(() => run(`byId('btn-unit-${side}').matches(':hover.clicker-held${active ? ':active' : ':not(:active)'}') &&
+        !byId('btn-unit-${side}').getAnimations().length`));
+      const held = await run(`(() => {
+        const button = byId('btn-unit-${side}');
+        const rect = button.getBoundingClientRect();
+        return { width: rect.width, height: rect.height,
+          accented: getComputedStyle(button).backgroundColor === getComputedStyle(byId('btn-reload')).backgroundColor };
+      })()`);
+      assert.deepEqual(held, { width, height, accented: true }, `${mini ? 'mini' : 'normal'} ${side} ${theme}`);
+    }
+    const code = side === 'left' ? 'KeyQ' : 'KeyD';
+    await verifyHold(side, () => key('rawKeyDown', code), async () => {
+      await mouse('mouseMoved', point, 0);
+      await checkHeld(false);
+      await key('keyUp', code);
+    });
+    await verifyHold(side, () => mouse('mousePressed', point, 1), async () => {
+      await checkHeld(true);
+      await mouse('mouseMoved', { x: 10, y: 10 }, 1);
+      await mouse('mouseReleased', { x: 10, y: 10 }, 0);
+    });
   }
   assert.deepEqual(await snapshot(), beforeUnits);
   for (const theme of ['light', 'dark']) {
