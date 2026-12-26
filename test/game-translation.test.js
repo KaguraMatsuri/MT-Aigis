@@ -127,7 +127,7 @@ test('uses IDs and preserves screenshot box order for every response permutation
   assert.equal(requests.length, orders.length);
 });
 
-test('screenshot reuse requires identical bytes and the same translator, bounded to 32 results', async t => {
+test('screenshot reuse requires identical bytes and the same translator', async t => {
   const { client, requests } = await provider(t);
   const translator = client();
   const png = Buffer.from('89504e470d0a1a0a00', 'hex');
@@ -140,17 +140,32 @@ test('screenshot reuse requires identical bytes and the same translator, bounded
     assert.deepEqual(await client(options).translateScreenshot(png), first);
   }
   assert.equal(requests.length, 4);
-  for (let i = 1; i <= 32; i++) {
-    png[8] = i;
-    assert.deepEqual(await translator.translateScreenshot(png), first);
-  }
-  assert.equal(requests.length, 36);
   png[8] = 1;
   assert.deepEqual(await translator.translateScreenshot(png), first);
-  assert.equal(requests.length, 36);
+  assert.equal(requests.length, 5);
   png[8] = 0;
   assert.deepEqual(await translator.translateScreenshot(png), first);
-  assert.equal(requests.length, 37);
+  assert.equal(requests.length, 5);
+});
+
+test('titles, bodies and screenshots each keep five results and evict only the oldest on the sixth', async t => {
+  const { client, requests } = await provider(t);
+  const api = client();
+  const png = Buffer.from('89504e470d0a1a0a', 'hex');
+  async function translate(i) {
+    const text = String(i);
+    assert.deepEqual(await api.translateTitles([text]), ['>' + text]);
+    assert.equal(await api.translateBody(text), '>' + text);
+    assert.equal((await api.translateScreenshot(Buffer.concat([png, Buffer.from(text)])))[0].text, 'translated');
+  }
+  for (let i = 1; i <= 5; i++) await translate(i);
+  await translate(1);
+  assert.equal(requests.length, 15);
+  await translate(6);
+  for (let i = 2; i <= 6; i++) await translate(i);
+  assert.equal(requests.length, 18);
+  await translate(1);
+  assert.equal(requests.length, 21);
 });
 
 test('invalid and late screenshot responses never poison the next attempt', async t => {
