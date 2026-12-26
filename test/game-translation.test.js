@@ -295,6 +295,36 @@ test('connection test sends one localized message and rejects unexpected or inco
   }
 });
 
+test('only recognized models at the official DeepSeek origin disable thinking for every request type', async t => {
+  const calls = [];
+  t.mock.method(global, 'fetch', async (_url, options) => {
+    const body = JSON.parse(options.body);
+    calls.push(body);
+    const input = body.messages.at(-1).content;
+    const content = body.messages.length === 1 ? 'API接入成功!' : body.stream ? 'ok' :
+      JSON.stringify([Array.isArray(input) ? { id: 0, text: 'ok', x: 0, y: 0, width: 1, height: 1 } : { id: 0, text: 'ok' }]);
+    return Response.json({ choices: [{ finish_reason: 'stop', message: { content } }] });
+  });
+  const official = 'https://api.deepseek.com/v1/chat/completions';
+  for (const [endpoint, model, disable] of [
+    [official, 'deepseek-flash', true],
+    [official, 'deepseek-v4-flash', true],
+    [official, 'deepseek-v4-pro', true],
+    [official, 'other', false],
+    ['https://api.deepseek.com.example.org/chat/completions', 'deepseek-flash', false],
+    ['https://api.deepseek.com:8443/chat/completions', 'deepseek-flash', false],
+  ]) {
+    const api = createGameTranslator({ endpoint, model, language: 'zh' });
+    calls.length = 0;
+    assert.equal(await api.testConnection(), true);
+    assert.deepEqual(await api.translateTitles(['題']), ['ok']);
+    assert.equal(await api.translateBody('本文'), 'ok');
+    assert.equal((await api.translateScreenshot(Buffer.from('89504e470d0a1a0a', 'hex')))[0].text, 'ok');
+    assert.deepEqual(calls.map(call => call.stream), [false, false, true, false]);
+    for (const call of calls) assert.deepEqual(call.thinking, disable ? { type: 'disabled' } : undefined);
+  }
+});
+
 test('notice streaming preserves split UTF-8 and ignores reasoning, incomplete responses are not cached', async t => {
   const event = (delta, finish_reason = null) =>
     'data: ' + JSON.stringify({ choices: [{ delta, finish_reason }] }) + '\r\n\r\n';
