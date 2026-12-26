@@ -231,6 +231,11 @@ async function verify() {
   await picture('news', overlay());
   assert.deepEqual(requests, [['お知らせ'], ['更新内容']]);
   await modal("document.querySelector('#native-overlay-close').click()");
+  await until(() => modal("!document.querySelector('dialog').open"), 'close translated notice');
+  await click('.game-news-row');
+  await until(() => modal("document.querySelector('dialog').open && document.querySelector('#news-translated-body').textContent === '更新内容已翻译'"), 'cached notice');
+  assert.deepEqual(requests, [['お知らせ'], ['更新内容']]);
+  await modal("document.querySelector('#native-overlay-close').click()");
   await click('.tab[data-page=settings]');
   await click('#translation-auto-news');
   await click('#translation-save');
@@ -266,6 +271,14 @@ async function verify() {
   assert.ok(await modal("document.querySelector('#translation-lines').textContent.includes('欢迎回来')"));
   const elapsed = Date.now() - start;
   await picture('overlay', overlay());
+  const firstImage = await modal("document.querySelector('#translation-image').src");
+  await modal("document.querySelector('#translation-lines > div').click()");
+  await until(() => modal("!document.querySelector('#translation-image').hasAttribute('src')"), 'close before reuse');
+  await click('#btn-translate-screen');
+  await until(() => modal("document.querySelector('#translation-image').naturalWidth > 0"), 'cached screenshot');
+  assert.ok(await modal("document.querySelector('#translation-image').src") === firstImage);
+  assert.ok(await modal("document.querySelector('#translation-lines').textContent.includes('欢迎回来')"));
+  assert.equal(requests.length, 3);
   const view = win.contentView.children.find(v => v.webContents === game);
   const layer = win.contentView.children.find(v => v.webContents === overlay());
   assert.deepEqual(layer.getBounds(), view.getBounds());

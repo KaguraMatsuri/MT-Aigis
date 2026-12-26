@@ -59,7 +59,7 @@ async function provider(t, respond) {
   return { requests, client, endpoint };
 }
 
-test('sends only requested text, caches successful news per instance and never caches screenshots', async t => {
+test('sends only requested content and reuses successful notice and screenshot translations per instance', async t => {
   const { client, requests } = await provider(t);
   const translator = client({ apiKey: 'test-key' });
   const titles = ['メンテナンス', '重要'];
@@ -93,7 +93,7 @@ test('sends only requested text, caches successful news per instance and never c
       text: 'translated', x: 0, y: 0, width: 1, height: 1,
     }]);
   }
-  assert.equal(requests.length, 5);
+  assert.equal(requests.length, 4);
   for (const request of requests.slice(3)) {
     assert.equal(request.rows, null);
     assert.equal(request.body.messages[1].content[1].type, 'image_url');
@@ -104,12 +104,12 @@ test('sends only requested text, caches successful news per instance and never c
     assert.ok(requests.at(-1).body.messages[0].content.includes(expected));
     assert.equal(requests.at(-1).headers.authorization, undefined);
   }
-  assert.equal(requests.length, 8);
+  assert.equal(requests.length, 7);
 });
 
 test('uses IDs and preserves screenshot box order for every response permutation', async t => {
   const orders = [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]];
-  const { client } = await provider(t, (res, rows, index) => {
+  const { client, requests } = await provider(t, (res, rows, index) => {
     res.end(JSON.stringify(completion(orders[index - 1].map(id => ({
       id, text: 't' + id, x: id / 10, y: id / 10, width: 0.1, height: 0.1,
     })))));
@@ -117,12 +117,59 @@ test('uses IDs and preserves screenshot box order for every response permutation
   const translator = client();
   const png = Buffer.from('89504e470d0a1a0a', 'hex');
   for (const order of orders) {
-    assert.deepEqual(await translator.translateScreenshot(png), [
+    const input = Buffer.concat([png, Buffer.from(order)]);
+    assert.deepEqual(await translator.translateScreenshot(input), [
       { text: 't0', x: 0, y: 0, width: 0.1, height: 0.1 },
       { text: 't1', x: 0.1, y: 0.1, width: 0.1, height: 0.1 },
       { text: 't2', x: 0.2, y: 0.2, width: 0.1, height: 0.1 },
     ], String(order));
   }
+  assert.equal(requests.length, orders.length);
+});
+
+test('screenshot reuse requires identical bytes and the same translator, bounded to 32 results', async t => {
+  const { client, requests } = await provider(t);
+  const translator = client();
+  const png = Buffer.from('89504e470d0a1a0a00', 'hex');
+  const first = await translator.translateScreenshot(png);
+  assert.ok(first?.length);
+  assert.deepEqual(await translator.translateScreenshot(Buffer.from(png)), first);
+  assert.equal(await translator.translateScreenshot(png, AbortSignal.abort()), null);
+  assert.equal(requests.length, 1);
+  for (const options of [{ language: 'ja' }, { model: 'another' }, { apiKey: 'another' }]) {
+    assert.deepEqual(await client(options).translateScreenshot(png), first);
+  }
+  assert.equal(requests.length, 4);
+  for (let i = 1; i <= 32; i++) {
+    png[8] = i;
+    assert.deepEqual(await translator.translateScreenshot(png), first);
+  }
+  assert.equal(requests.length, 36);
+  png[8] = 1;
+  assert.deepEqual(await translator.translateScreenshot(png), first);
+  assert.equal(requests.length, 36);
+  png[8] = 0;
+  assert.deepEqual(await translator.translateScreenshot(png), first);
+  assert.equal(requests.length, 37);
+});
+
+test('invalid and late screenshot responses never poison the next attempt', async t => {
+  const controller = new AbortController();
+  const png = Buffer.from('89504e470d0a1a0a', 'hex');
+  const box = { id: 0, text: 'result', x: 0, y: 0, width: 1, height: 1 };
+  let calls = 0;
+  t.mock.method(globalThis, 'fetch', async () => {
+    calls++;
+    if (calls === 1) return Response.json(completion([{ ...box, width: 0 }]));
+    if (calls === 2) controller.abort();
+    return Response.json(completion([box]));
+  });
+  const api = createGameTranslator({ endpoint: 'https://example.com/chat/completions', model: 'test', language: 'zh' });
+  assert.equal(await api.translateScreenshot(png), null);
+  assert.equal(await api.translateScreenshot(png, controller.signal), null);
+  assert.equal((await api.translateScreenshot(png))[0].text, 'result');
+  assert.equal((await api.translateScreenshot(png))[0].text, 'result');
+  assert.equal(calls, 3);
 });
 
 test('rejects incomplete, ambiguous, refused or oversized translations and does not cache failures', async t => {
