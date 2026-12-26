@@ -500,9 +500,10 @@ test('a delayed native restore or focus resumes the sidebar once without revivin
   assert.equal(h.timers.size, 2);
 });
 
-test('native hide and minimize stop sidebar polling even if the page reports visible', async () => {
+test('native hide and minimize stop sidebar polling even if the page reports visible', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   const h = pollingHarness();
-  h.context.IS_MAC = true;
+  Object.assign(h.context, { IS_MAC: true, setTimeout, clearTimeout });
   const window = new EventEmitter();
   const throttling = [];
   let visible = false, minimized = false;
@@ -539,6 +540,7 @@ test('native hide and minimize stop sidebar polling even if the page reports vis
   h.document.visibilityState = 'visible'; h.emit('visibilitychange');
   assert.deepEqual(h.calls.splice(0), ['browser:state', 'cache:stats']);
   visible = false; window.emit('hide');
+  t.mock.timers.tick(500);
   h.emit('visibilitychange');
   assert.equal(h.timers.size, 0);
   h.document.body.classList.toggle('mini-window-page', true);
@@ -551,6 +553,65 @@ test('native hide and minimize stop sidebar polling even if the page reports vis
   assert.deepEqual(throttling, [false]);
   window.webContents.emit('did-finish-load');
   assert.deepEqual(throttling, [false, false]);
+});
+
+test('macOS refreshes the minimized shell once without restarting sidebar queries', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const h = pollingHarness(), throttling = [];
+  Object.assign(h.context, { IS_MAC: true, setTimeout, clearTimeout });
+  let minimized = false;
+  const window = Object.assign(new EventEmitter(), {
+    isVisible: () => !minimized, isMinimized: () => minimized, isDestroyed: () => false,
+    webContents: Object.assign(new EventEmitter(), {
+      isDestroyed: () => false, send: h.emit,
+      setBackgroundThrottling(value) {
+        throttling.push(value);
+        h.document.visibilityState = value ? 'hidden' : 'visible';
+        h.emit('visibilitychange');
+      },
+    }),
+  });
+  vm.runInContext(section(main, 'function trackWindowVisibility(', 'function createWindow('), h.context);
+  h.context.trackWindowVisibility(window);
+  window.webContents.emit('did-finish-load');
+  h.calls.length = 0;
+  minimized = true;
+  window.emit('minimize');
+  window.emit('hide');
+  t.mock.timers.tick(249);
+  assert.deepEqual(throttling, [false]);
+  t.mock.timers.tick(1);
+  assert.deepEqual(throttling, [false, true, false]);
+  t.mock.timers.tick(5000);
+  assert.deepEqual(throttling.splice(0), [false, true, false]);
+  assert.equal(h.timers.size, 0);
+  assert.deepEqual(h.calls, []);
+
+  minimized = false;
+  window.emit('restore');
+  window.emit('show');
+  assert.deepEqual(h.calls, ['browser:state', 'cache:stats']);
+
+  // A quick restore and second minimize must not inherit the first deadline.
+  minimized = true;
+  window.emit('minimize');
+  t.mock.timers.tick(100);
+  minimized = false;
+  window.emit('restore');
+  minimized = true;
+  window.emit('minimize');
+  t.mock.timers.tick(150);
+  assert.deepEqual(throttling, []);
+  t.mock.timers.tick(100);
+  assert.deepEqual(throttling.splice(0), [true, false]);
+
+  minimized = false;
+  window.emit('restore');
+  minimized = true;
+  window.emit('minimize');
+  window.emit('closed');
+  t.mock.timers.tick(500);
+  assert.deepEqual(throttling, []);
 });
 
 test('coalesces repeated UI probe clicks before IPC and allows retries after rejection', async () => {

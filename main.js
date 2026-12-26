@@ -1259,6 +1259,25 @@ function trackWindowVisibility(window) {
   }
   for (const event of ['hide', 'minimize', 'focus']) window.on(event, sync);
   for (const event of ['show', 'restore']) window.on(event, onReveal);
+  if (IS_MAC) {
+    let repaintTimer = null;
+    function cancelRepaint() {
+      clearTimeout(repaintTimer);
+      repaintTimer = null;
+    }
+    window.on('minimize', () => {
+      if (repaintTimer !== null) return;
+      // Let macOS finish hiding the window before asking Chromium to paint
+      // the shell again. Doing this during hide leaves the Dock snapshot blank.
+      repaintTimer = setTimeout(() => {
+        repaintTimer = null;
+        if (window.isDestroyed() || !window.isMinimized() || window.webContents.isDestroyed()) return;
+        window.webContents.setBackgroundThrottling(true);
+        window.webContents.setBackgroundThrottling(false);
+      }, 250);
+    });
+    for (const event of ['restore', 'show', 'close', 'closed']) window.on(event, cancelRepaint);
+  }
   window.webContents.on('did-finish-load', () => {
     lastVisible = undefined;
     sync();
