@@ -2190,7 +2190,12 @@ function updateLayout(debounce, reason) {
   if (overlayState) applyOverlayBounds();
   if (!gameView || !gameViewAttached) return;
   const reveal = reason === 'restore' || reason === 'show';
-  if (!applyGameViewBounds(undefined, reveal && !sidebarTransitionActive)) return;
+  const macGame = IS_MAC && gameContentReady;
+  if (macGame && reason === 'restore' && !mainWindow.webContents.isDestroyed()) {
+    // Request a fresh composite even when the game bounds did not change.
+    mainWindow.webContents.invalidate();
+  }
+  if (!applyGameViewBounds(undefined, (reveal || macGame) && !sidebarTransitionActive)) return;
   if (sidebarTransitionActive) {
     sidebarTransitionActive = false;
     const transition = sidebarTransition;
@@ -2243,6 +2248,9 @@ function applyGameViewBounds(sidebarWidth, skipUnchanged = false) {
   };
   if (skipUnchanged) {
     const current = gameView.getBounds();
+    // Keep the last usable surface if a Dock resize leaves no room for the game.
+    if (IS_MAC && gameContentReady && (bounds.width === 1 || bounds.height === 1) &&
+        current.width > 1 && current.height > 1) return false;
     if (current.x === bounds.x && current.y === bounds.y &&
         current.width === bounds.width && current.height === bounds.height) return false;
   }

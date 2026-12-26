@@ -133,6 +133,7 @@ function native(h, options = {}) {
   };
   const frame = { isDestroyed() { return destroyed; }, executeJavaScript: execute };
   const context = vm.createContext({
+    IS_MAC: !!options.mac,
     SIDEBAR_OPEN_WIDTH: 360, SIDEBAR_CLOSED_WIDTH: 44, TOP_BAR_H: 48, BOTTOM_BAR_H: 52,
     SIDEBAR_TRANSITION_TIMEOUT: 600, sidebarTransition: null, sidebarTransitionSequence: 0,
     sidebarCollapsed: !!options.collapsed, sidebarTransitionActive: false, gameViewAttached: true,
@@ -142,7 +143,8 @@ function native(h, options = {}) {
     currentConfig: { view: { sidebarCollapsed: !!options.collapsed } },
     clickerFrames: new Map(), clickerWarningAbort: null, stopGameClicker() {},
     mainWindow: {
-      isDestroyed() { return destroyed; }, getContentSize() { return size; }, webContents: { id: 1 },
+      isDestroyed() { return destroyed; }, getContentSize() { return size; },
+      webContents: { id: 1, isDestroyed: () => destroyed, invalidate() {} },
       on(event, callback) {
         if (event === 'closed') closed = callback;
         if (event === 'minimize') minimize = callback;
@@ -331,6 +333,57 @@ test('restoring an unchanged game keeps the current view and styles, but applies
     assert.equal(n.bounds.length, 2);
     assert.equal(n.bounds.at(-1).width, 1100 - ({ normal: 360, collapsed: 44, mini: 0 })[mode]);
     assert.ok(h.styleWrites > writes);
+  }
+});
+
+test('macOS keeps the live game surface through transient and repeated Dock resize events', () => {
+  for (const mode of ['normal', 'collapsed', 'mini']) {
+    const h = game(), n = native(h, { mac: true, collapsed: mode === 'collapsed' });
+    if (mode === 'mini') n.context.miniWindowMode = {};
+    n.context.updateLayout(false);
+    h.time.advance(100);
+    const writes = h.styleWrites;
+    n.context.mainWindow.minimize();
+    for (const [width, height] of [[1, 1], [1, 760], [1320, 48], [1320, 760]]) {
+      n.setSize(width, height);
+      n.context.updateLayout();
+    }
+    n.context.mainWindow.restore();
+    n.context.updateLayout(false, 'restore');
+    n.context.updateLayout(false);
+    n.context.updateLayout(false, 'show');
+    h.time.advance(100);
+    assert.equal(n.bounds.length, 1, mode);
+    assert.equal(h.styleWrites, writes, mode);
+
+    n.setSize(1100, 640);
+    n.context.updateLayout();
+    h.time.advance(100);
+    assert.equal(n.bounds.length, 2);
+    assert.equal(n.bounds.at(-1).width, 1100 - ({ normal: 360, collapsed: 44, mini: 0 })[mode]);
+    assert.ok(h.styleWrites > writes);
+  }
+});
+
+test('only a macOS game restore requests a repaint without resubmitting its layout', () => {
+  for (const mac of [true, false]) {
+    const h = game(), n = native(h, { mac });
+    let paints = 0;
+    n.context.mainWindow.webContents.invalidate = () => { paints++; };
+    n.context.updateLayout(false);
+    h.time.advance(100);
+    const writes = h.styleWrites;
+    n.context.mainWindow.minimize();
+    n.context.mainWindow.restore();
+    n.context.updateLayout(false, 'restore');
+    n.context.updateLayout(false, 'show');
+    h.time.advance(100);
+    assert.equal(paints, mac ? 1 : 0);
+    assert.equal(h.styleWrites, writes);
+    assert.equal(n.bounds.length, 1);
+    n.context.gameContentReady = false;
+    n.context.updateLayout(false, 'restore');
+    assert.equal(paints, mac ? 1 : 0);
   }
 });
 
