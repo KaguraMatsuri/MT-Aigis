@@ -30,7 +30,7 @@ const { getGameProxyConfig } = require('./lib/game-proxy');
 const { createMiniWindowControls } = require('./lib/mini-window');
 const { CONNECTION_TESTS, createGameTranslator, resolveTranslationSettings, publicTranslationSettings } = require('./lib/game-translation');
 const { captureGameImage, gameFrame, gameClickPoint } = require('./lib/game-capture');
-const { createContinuousTranslation, isClick } = require('./lib/continuous-translation');
+const { createContinuousTranslation } = require('./lib/continuous-translation');
 const {
   getAutofillSuggestion,
   getAutofillValues,
@@ -2073,6 +2073,7 @@ function isUpdateOverlay(kind) {
 
 let translationClient = null;
 let screenSession = null;
+let translationPress = null;
 const translationTasks = new Map();
 
 function cancelTranslation(kind) {
@@ -2111,33 +2112,28 @@ function screenGeometry(view) {
 
 async function forwardTranslationClick(mouse) {
   const view = gameView;
+  const epoch = gameContentEpoch;
   const point = canTranslateScreen() && gameClickPoint(mouse, overlayState.geometry, screenGeometry(view));
-  closeOverlay();
-  if (!point || view !== gameView || !canTranslateScreen()) return;
+  closeOverlay(!!point);
+  const current = () => view === gameView && epoch === gameContentEpoch && !view.webContents.isDestroyed();
+  if (!point || !current() || !canTranslateScreen()) return;
   // sendInputEvent hits only the outer page when the game iframe is in
   // another process. Chromium's hit test routes this pair into that frame.
-  const contents = view.webContents;
-  const debuggerApi = contents.debugger;
-  let attachedHere = false;
   try {
-    contents.focus();
-    if (!debuggerApi.isAttached()) {
-      debuggerApi.attach('1.3');
-      attachedHere = true;
-    }
-    const input = { ...point, button: 'left', clickCount: 1 };
-    await Promise.all([
-      debuggerApi.sendCommand('Input.dispatchMouseEvent', { ...input, type: 'mousePressed', buttons: 1 }),
-      debuggerApi.sendCommand('Input.dispatchMouseEvent', { ...input, type: 'mouseReleased', buttons: 0 }),
-    ]);
+    await gameBackgroundActivity.withGameInput(async debuggerApi => {
+      const send = (type, buttons) => debuggerApi.sendCommand('Input.dispatchMouseEvent', {
+        ...point, type, buttons, button: type === 'mouseMoved' ? 'none' : 'left', clickCount: type === 'mouseMoved' ? 0 : 1,
+      });
+      await send('mouseMoved', 0);
+      if (!current() || !canTranslateScreen() || overlayState) return;
+      await send('mousePressed', 1);
+      // Match the story clicker's hold so a frame-polled game sees the press.
+      await new Promise(resolve => setTimeout(resolve, 50));
+      if (current()) await send('mouseReleased', 0);
+    });
   } catch {
     // Never retry a partially delivered click against a changed page.
     debugLog('translation-click-interrupted');
-  } finally {
-    if (attachedHere && !contents.isDestroyed() && debuggerApi.isAttached()) {
-      debuggerApi.detach();
-      gameBackgroundActivity?.sync();
-    }
   }
 }
 
@@ -2172,19 +2168,14 @@ function ensureOverlayView() {
   overlayView.setVisible(false);
   const view = overlayView;
   const contents = view.webContents;
-  let press = null;
-  contents.on('before-mouse-event', (event, mouse) => {
+  contents.on('before-mouse-event', (_, mouse) => {
     if (view !== overlayView || overlayState?.kind !== 'game-translation' || mouse.button !== 'left') return;
-    if (mouse.type === 'mouseDown') press = { mouse, geometry: overlayState.geometry };
-    if (mouse.type !== 'mouseUp') return;
-    const down = press;
-    press = null;
-    if (!down || down.geometry !== overlayState.geometry || !isClick(down.mouse, mouse)) return;
-    // Consume the original release so a delayed DOM click cannot close a newer overlay.
-    event.preventDefault();
-    forwardTranslationClick(mouse);
+    // Keep coordinates in the main process. Chromium decides whether this
+    // gesture became a click, including a small shift between down and up.
+    if (mouse.type === 'mouseDown') translationPress = { mouse, geometry: overlayState.geometry };
+    if (mouse.type === 'mouseUp' && translationPress) translationPress.released = true;
   });
-  contents.on('blur', () => { press = null; });
+  contents.on('blur', () => { if (view === overlayView) translationPress = null; });
   contents.setWindowOpenHandler(() => ({ action: 'deny' }));
   contents.on('will-navigate', (event) => event.preventDefault());
   contents.on('render-process-gone', () => recoverUpdateProgress(view));
@@ -2222,6 +2213,7 @@ async function showOverlay(payload, signal) {
   if (overlayState && overlayState.kind !== nextState.kind) {
     sendToRenderer('native-overlay:closed', { kind: overlayState.kind });
   }
+  translationPress = null;
   overlayState = nextState;
   applyOverlayBounds();
   view.setVisible(true);
@@ -2240,7 +2232,7 @@ function updateOverlay(payload) {
   return true;
 }
 
-function closeOverlay() {
+function closeOverlay(focusGame = false) {
   if (!mainWindow || mainWindow.isDestroyed() || !overlayView) return false;
   const kind = overlayState && overlayState.kind;
   if (kind === 'app-update' && updatePrompt) return resolveUpdatePrompt('later');
@@ -2248,10 +2240,12 @@ function closeOverlay() {
   if (kind === 'game-translation' && !overlayView.webContents.isDestroyed()) {
     overlayView.webContents.send('native-overlay:state', null);
   }
+  translationPress = null;
   overlayState = null;
   overlayView.setVisible(false);
   sendToRenderer('native-overlay:closed', { kind });
-  if (!miniWindowMode) mainWindow.webContents.focus();
+  if (focusGame && kind === 'game-translation') gameView.webContents.focus();
+  else if (!miniWindowMode) mainWindow.webContents.focus();
   else if (mainWindow.isFocused()) gameView?.webContents.focus();
   if (kind !== 'clicker-consent') syncGameClicker();
   return true;
@@ -3943,12 +3937,18 @@ ipcMain.handle('native-overlay:update', (event, payload) => {
   return updateOverlay(payload);
 });
 
-ipcMain.handle('native-overlay:close', (event) => {
+ipcMain.handle('native-overlay:close', (event, clicked) => {
   if (
     !overlayView ||
     overlayView.webContents.isDestroyed() ||
     event.sender.id !== overlayView.webContents.id || overlayState?.kind === 'clicker-consent'
   ) return false;
+  if (clicked === true) {
+    if (overlayState?.kind !== 'game-translation' || !translationPress?.released ||
+        translationPress.geometry !== overlayState.geometry) return false;
+    forwardTranslationClick(translationPress.mouse);
+    return true;
+  }
   return closeOverlay();
 });
 

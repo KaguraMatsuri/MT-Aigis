@@ -16,6 +16,39 @@
     dialog.setAttribute('aria-describedby', 'native-overlay-body');
   }
 
+  function groupDialogueRows(lines, aspect) {
+    // Providers can return rows out of order. Only reorder text inside a
+    // paragraph, preserving the stacking order of unrelated labels.
+    var rows = lines.slice().sort(function (a, b) { return a.y - b.y; });
+    var merged = new Map();
+    for (var i = 1; i < rows.length; i++) {
+      var upper = rows[i - 1];
+      var lower = rows[i];
+      var height = Math.min(upper.height, lower.height);
+      var step = lower.y - upper.y;
+      // Require distinct baselines with overlapping boxes. Compare the
+      // original neighbours, never the height of the entire paragraph.
+      if (step < upper.height * 0.5 || step + Number.EPSILON >= upper.height ||
+          Math.max(upper.height, lower.height) > height * 1.25 ||
+          Math.abs(upper.x - lower.x) * aspect > height * 0.25) continue;
+      // A wide leading row distinguishes dialogue from columns and menus.
+      // The final row may be shorter, but not a button-sized label.
+      if (upper.width < 0.5 || upper.width * aspect < upper.height * 8 ||
+          lower.width * aspect < lower.height * 6 ||
+          upper.text.includes('\n') || lower.text.includes('\n')) continue;
+      var block = merged.get(upper) || upper;
+      var left = Math.min(block.x, lower.x);
+      merged.set(upper, null);
+      merged.set(lower, {
+        text: block.text + '\n' + lower.text,
+        x: left, y: block.y,
+        width: Math.max(block.x + block.width, lower.x + lower.width) - left,
+        height: lower.y + lower.height - block.y,
+      });
+    }
+    return lines.map(function (line) { return merged.has(line) ? merged.get(line) : line; }).filter(Boolean);
+  }
+
   function renderTranslation(state) {
     if (!Number.isFinite(state.aspect) || state.aspect <= 0 || !Array.isArray(state.lines) ||
         typeof state.image !== 'string' || !state.image.startsWith('data:image/png;base64,')) return false;
@@ -26,6 +59,7 @@
         [line.x, line.y, line.width, line.height].every(Number.isFinite) &&
         line.x >= 0 && line.y >= 0 && line.x < 1 && line.y < 1 && line.width > 0 && line.height > 0;
     });
+    visible = groupDialogueRows(visible, state.aspect);
     for (var line of visible) {
       var block = document.createElement('div');
       block.textContent = line.text;
@@ -137,7 +171,11 @@
   dialog.addEventListener('click', function (event) {
     if (currentKind === 'game-translation') {
       event.stopPropagation();
-      closeOverlay();
+      if (event.isTrusted && event.button === 0 && event.detail > 0 && !window.getSelection()?.toString()) {
+        api.close(true);
+      } else {
+        closeOverlay();
+      }
       return;
     }
     if (currentKind !== 'game-news') return;

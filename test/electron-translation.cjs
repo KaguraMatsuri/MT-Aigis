@@ -144,9 +144,9 @@ async function verify() {
   const win = await until(() => BrowserWindow.getAllWindows()[0], 'window');
   const ui = code => win.webContents.executeJavaScript(code);
   const click = selector => ui(`document.querySelector(${JSON.stringify(selector)}).click()`);
-  function press(contents, x, y) {
+  function press(contents, x, y, drift = 0) {
     for (const type of ['mouseDown', 'mouseUp']) {
-      contents.sendInputEvent({ type, x, y, button: 'left', clickCount: 1 });
+      contents.sendInputEvent({ type, x: type === 'mouseUp' ? x + drift : x, y, button: 'left', clickCount: 1 });
     }
   }
   const config = () => ui("mtAigis.invoke('config:get').then(c => c.translation)");
@@ -380,8 +380,22 @@ async function verify() {
   const elapsed = Date.now() - start;
   await picture('overlay', overlay());
   const firstImage = await modal("document.querySelector('#translation-image').src");
-  await frame.executeJavaScript(`window.gameClicks = []; document.addEventListener('click', event =>
-    gameClicks.push([event.clientX, event.clientY, event.isTrusted])); void 0`);
+  // A canvas game can poll the held button on each frame, missing a DOM
+  // click completely when press and release arrive in the same frame.
+  await frame.executeJavaScript(`
+    window.gameClicks = [];
+    document.addEventListener('click', event => gameClicks.push([event.clientX, event.clientY, event.isTrusted]));
+    canvas.dataset.page = '0';
+    let held = false;
+    canvas.addEventListener('mousedown', event => {
+      if (!event.isTrusted || event.button !== 0) return;
+      held = true;
+      requestAnimationFrame(() => {
+        if (held) canvas.dataset.page = String(Number(canvas.dataset.page) + 1);
+      });
+    });
+    document.addEventListener('mouseup', () => { held = false; });
+  `);
   await modal("document.querySelector('#translation-lines > div').click()");
   await until(() => modal("!document.querySelector('#translation-image').hasAttribute('src')"), 'close before reuse');
   assert.deepEqual(await frame.executeJavaScript('gameClicks'), []);
@@ -418,11 +432,12 @@ async function verify() {
   })()`);
   // Exercise the foreground case too, with no preexisting debugger connection.
   if (game.debugger.isAttached()) game.debugger.detach();
-  press(overlay(), x, y);
+  press(overlay(), x, y, 8);
   await until(() => modal("!document.querySelector('#translation-image').hasAttribute('src')"), 'release image');
   await until(() => frame.executeJavaScript('gameClicks.length'), 'forwarded click after resize');
   const clicks = await frame.executeJavaScript('gameClicks');
   assert.equal(clicks.length, 1);
+  assert.equal(await frame.executeJavaScript('canvas.dataset.page'), '1');
   assert.ok(clicks[0][2] && Math.abs(clicks[0][0] - 240) <= 2 && Math.abs(clicks[0][1] - 448) <= 2, JSON.stringify(clicks));
   await wait(400);
   assert.equal(await modal("document.querySelector('dialog').open"), false);
@@ -448,8 +463,9 @@ async function verify() {
   assert.equal(captures, 0);
   // Forward the first click through a translated label. Two more clicks on
   // the live cross-origin canvas must not be dropped or cause extra captures.
-  press(overlay(), 300, 360);
+  press(overlay(), 300, 360, 10);
   await until(async () => (await count()) === 2, 'continuous click');
+  assert.equal(await frame.executeJavaScript('canvas.dataset.page'), '2');
   if (!game.debugger.isAttached()) game.debugger.attach('1.3');
   async function gameClick() {
     for (const [type, buttons] of [['mousePressed', 1], ['mouseReleased', 0]]) {

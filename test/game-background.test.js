@@ -44,6 +44,64 @@ test('keeps background game pages active and releases emulation on return withou
   h.policy.dispose();
 });
 
+test('a returning window cannot disconnect the game midway through a translated click', async t => {
+  const h = fixture();
+  t.after(h.policy.dispose);
+  h.state.focused = false;
+  await h.policy.sync();
+  const release = Promise.withResolvers();
+  const click = h.policy.withGameInput(async client => {
+    await client.sendCommand('Input.dispatchMouseEvent', { type: 'mousePressed' });
+    await release.promise;
+    assert.equal(client.isAttached(), true);
+    await client.sendCommand('Input.dispatchMouseEvent', { type: 'mouseReleased' });
+  });
+  h.state.focused = true;
+  h.window.emit('focus');
+  await h.policy.sync();
+  assert.equal(h.commands().at(-1).enabled, false);
+  assert.equal(h.state.attached, true);
+  release.resolve();
+  await click;
+  assert.equal(h.commands().at(-1).type, 'mouseReleased');
+  assert.equal(h.state.attached, false);
+  assert.equal(h.calls.filter(value => value === 'detach').length, 1);
+});
+
+test('a new input connection restores background rendering until navigation leaves the game', async t => {
+  const h = fixture();
+  t.after(h.policy.dispose);
+  h.state.focused = false;
+  await h.policy.sync();
+  h.debuggerApi.detach();
+  await h.policy.withGameInput(client => client.sendCommand('Input.dispatchMouseEvent', { type: 'mouseReleased' }));
+  assert.equal(h.commands().at(-1).enabled, true);
+  assert.equal(h.state.attached, true);
+  h.state.url = 'https://login.test/';
+  h.contents.emit('did-navigate');
+  await h.policy.sync();
+  assert.equal(h.commands().at(-1).enabled, false);
+  assert.equal(h.state.attached, false);
+});
+
+test('input only releases a connection it owns and never retries an interrupted click', async () => {
+  for (const attached of [false, true]) {
+    const h = fixture();
+    h.state.attached = attached;
+    await h.policy.sync();
+    let attempts = 0;
+    await assert.rejects(h.policy.withGameInput(async client => {
+      assert.equal(client.isAttached(), true);
+      attempts++;
+      throw new Error('interrupted');
+    }), /interrupted/);
+    assert.equal(attempts, 1);
+    assert.equal(h.state.attached, attached);
+    h.policy.dispose();
+    assert.equal(h.state.attached, attached);
+  }
+});
+
 test('covers minimize and hide independently of focus while preserving normal window closure', async () => {
   for (const kind of ['minimized', 'visible']) {
     const h = fixture(); await h.policy.sync();
