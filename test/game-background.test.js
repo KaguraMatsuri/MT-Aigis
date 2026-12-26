@@ -63,6 +63,52 @@ test('covers minimize and hide independently of focus while preserving normal wi
   }
 });
 
+test('Dock restore keeps game focus through the first frames and rechecks rapid minimize', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const h = fixture();
+  t.after(h.policy.dispose);
+  h.state.minimized = true; h.window.emit('minimize'); await h.policy.sync();
+  h.state.minimized = false; h.window.emit('restore'); await h.turn();
+  if (process.platform !== 'darwin') {
+    assert.equal(h.state.attached, false);
+    return;
+  }
+  assert.equal(h.state.attached, true);
+  t.mock.timers.tick(40);
+  h.state.minimized = true; h.window.emit('minimize'); await h.policy.sync();
+  h.state.minimized = false; h.window.emit('restore'); await h.turn();
+  h.window.emit('show'); h.window.emit('focus');
+  t.mock.timers.tick(319); await h.turn();
+  assert.deepEqual(h.commands().map(c => c.enabled), [true]);
+  t.mock.timers.tick(1); await h.policy.sync();
+  assert.deepEqual(h.commands().map(c => c.enabled), [true, false]);
+  assert.equal(h.state.attached, false);
+});
+
+test('closing or leaving the game while restoring releases only the owned session', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  for (const action of ['close', 'navigate', 'detach']) {
+    const h = fixture();
+    h.state.minimized = true; h.window.emit('minimize'); await h.policy.sync();
+    h.state.minimized = false; h.window.emit('restore'); await h.turn();
+    if (action === 'close') {
+      h.state.destroyed = true; h.window.emit('closed');
+    } else if (action === 'navigate') {
+      h.state.url = 'https://login.test/'; h.contents.emit('did-navigate');
+    } else {
+      h.debuggerApi.detach();
+      h.state.attached = true;
+    }
+    await h.turn();
+    assert.equal(h.state.attached, action === 'detach');
+    const calls = h.calls.length;
+    t.mock.timers.runAll(); await h.policy.sync();
+    h.policy.dispose();
+    assert.equal(h.calls.length, calls);
+    assert.deepEqual(h.errors, []);
+  }
+});
+
 test('refreshes replacement frames and removes emulation when leaving the game', async () => {
   const h = fixture(); h.state.focused = false; await h.policy.sync();
   h.contents.emit('did-frame-finish-load'); await h.policy.sync();

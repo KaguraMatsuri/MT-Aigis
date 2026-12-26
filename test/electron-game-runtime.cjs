@@ -195,6 +195,46 @@ app.whenReady().then(async () => {
   }
   ownerState.focused = true; owner.emit('focus'); await policy.sync();
   assert.equal(contents.debugger.isAttached(), false);
+  if (process.platform === 'darwin') {
+    // AppKit can restore focus before the embedded view is visible. Keep the
+    // host window hidden and sample the child directly: capturePage wakes it.
+    assert.equal(window.isVisible(), false);
+    view.setVisible(true);
+    const child = contents.mainFrame.framesInSubtree.find(frame => new URL(frame.url).hostname === 'c.test');
+    await child.executeJavaScript(`(() => {
+      const gl = document.body.appendChild(document.createElement('canvas')).getContext('webgl2', { alpha: false });
+      window.drawn = 0;
+      function paint() {
+        if (gl.isContextLost()) return;
+        gl.clearColor((drawn % 100) / 100, 0.6, 0.8, 1);
+        gl.clear(gl.COLOR_BUFFER_BIT);
+        drawn++;
+        requestAnimationFrame(paint);
+      }
+      paint();
+    })()`);
+    const frames = () => child.executeJavaScript('window.drawn');
+    await until(async () => (await frames()) > 5, 'WebGL game drawing');
+    for (const revealDelay of [18, 240]) {
+      ownerState.focused = false; owner.emit('blur'); await policy.sync();
+      ownerState.minimized = true; owner.emit('minimize'); await policy.sync();
+      view.setVisible(false);
+      await wait(400);
+      const before = await frames();
+      ownerState.minimized = false; owner.emit('restore');
+      ownerState.focused = true; owner.emit('focus');
+      await wait(revealDelay);
+      view.setVisible(true); owner.emit('show');
+      await policy.sync();
+      assert.equal(contents.debugger.isAttached(), false);
+      const released = await frames();
+      await wait(350);
+      const after = await frames();
+      assert.ok(after > released + 1 && released > before, JSON.stringify({ revealDelay, before, released, after }));
+      assert.equal(await child.executeJavaScript('window.sample().paused'), false);
+      assert.equal(window.isVisible(), false);
+    }
+  }
   ownerState.minimized = true; owner.emit('minimize'); await policy.sync();
   await loaded();
   const reloaded = new Promise(resolve => contents.once('did-finish-load', resolve));
