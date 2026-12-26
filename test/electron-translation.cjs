@@ -247,6 +247,25 @@ async function verify() {
   await modal("document.querySelector('#native-overlay-close').click()");
   assert.equal(requests.length, 2);
   await wait(250);
+  // Late DMM campaigns must not leak into the margins of a game capture.
+  assert.deepEqual(await game.executeJavaScript(`(() => {
+    const frame = document.getElementById('game_frame');
+    const before = frame.getBoundingClientRect();
+    const wrapper = document.createElement('div');
+    wrapper.innerHTML = '<ul class="_widgetContainer_abc_1"><li><button></button></li></ul>' +
+      '<ul class="_widgetContainer_other_2"><li>Menu</li></ul>';
+    document.body.append(wrapper);
+    const [campaign, menu] = wrapper.children;
+    campaign.querySelector('button').setAttribute('data-gtm-creative-id', 'fixture');
+    const after = frame.getBoundingClientRect();
+    const result = {
+      campaignHidden: getComputedStyle(campaign).display === 'none',
+      menuVisible: menu.getClientRects().length > 0,
+      frameStable: before.width > 0 && ['x', 'y', 'width', 'height'].every(k => before[k] === after[k]),
+    };
+    wrapper.remove();
+    return result;
+  })()`), { campaignHidden: true, menuVisible: true, frameStable: true });
   await picture('game', game);
   const ticks = await frame.executeJavaScript('ticks');
   const start = Date.now();

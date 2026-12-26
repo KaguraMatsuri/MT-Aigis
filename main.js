@@ -1568,7 +1568,15 @@ function createGameView() {
   gameView.setBackgroundColor(gameFillColor());
   const contents = gameView.webContents;
   contents.on('dom-ready', () => {
+    // Match late DMM promotions only while game-focus.js isolates the game.
+    // Chromium tracks insertions without keeping the startup observer alive.
+    const campaignStyle = isGameUrl(contents.getURL()) ? `
+      html[data-mt-aigis-style] ul[class*="_widgetContainer_"]:has([data-gtm-creative-id]):not(:has(#game_frame)) {
+        display: none !important;
+      }
+    ` : '';
     contents.insertCSS(`
+      ${campaignStyle}
       :not(input):not(textarea):not([contenteditable="true"]) {
         user-select: none !important;
         -webkit-user-select: none !important;
