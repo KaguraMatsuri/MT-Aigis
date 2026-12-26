@@ -1083,6 +1083,7 @@
     var key = byId('translation-key');
     var model = byId('translation-model');
     var localOcr = byId('translation-local-ocr');
+    var continuous = byId('translation-continuous');
     var autoNews = byId('translation-auto-news');
     var save = byId('translation-save');
     var message = byId('translation-message');
@@ -1093,7 +1094,8 @@
       var saved = translationSettings;
       var sameEndpoint = endpoint.value.trim() === saved.endpoint;
       var changed = !sameEndpoint || key.value !== '' || model.value.trim() !== saved.model ||
-        localOcr.checked !== saved.localOcr || autoNews.checked !== saved.autoNews;
+        localOcr.checked !== saved.localOcr || continuous.checked !== saved.continuous ||
+        autoNews.checked !== saved.autoNews;
       byId('translation-key-hint').hidden = !saved.hasKey || !sameEndpoint;
       byId('translation-cancel').disabled = !changed;
       save.disabled = !changed || fields.disabled;
@@ -1104,6 +1106,8 @@
       key.value = '';
       model.value = translationSettings.model;
       localOcr.checked = translationSettings.localOcr;
+      continuous.checked = translationSettings.continuous;
+      screen.ariaPressed = translationSettings.continuous ? String(screen.ariaPressed === 'true') : null;
       autoNews.checked = translationSettings.autoNews;
       syncControls();
     }
@@ -1133,6 +1137,7 @@
       return {
         endpoint: endpoint.value.trim(), model: model.value.trim(),
         apiKey: key.value.trim(), autoNews: autoNews.checked, localOcr: localOcr.checked,
+        continuous: continuous.checked,
       };
     }
 
@@ -1174,26 +1179,43 @@
     });
 
     function screenLabel(label) {
-      screen.ariaBusy = String(screen.disabled);
+      screen.ariaBusy = String(label === 'translatingScreen');
       screen.dataset.i18nTitle = screen.dataset.i18nAria = label;
       screen.title = t(label);
       screen.ariaLabel = screen.title;
     }
 
-    screen.addEventListener('click', async function () {
-      if (screen.disabled) return;
-      screen.disabled = true;
-      screenLabel('translatingScreen');
-      translationMessage(screenMessage);
-      var result = await api.invoke('translation:screenshot').catch(function () { return null; });
-      screen.disabled = false;
-      screenLabel('translateScreen');
-      if (result?.ok || result?.error === 'cancelled') return;
+    function screenError(error) {
+      if (error === 'cancelled') return;
       var errors = {
         config: 'translationConfig', unavailable: 'translationUnavailable',
         empty: 'translationFailed',
       };
-      translationMessage(screenMessage, errors[result?.error] || 'translationFailed', true);
+      translationMessage(screenMessage, errors[error] || 'translationFailed', true);
+    }
+
+    api.on('translation:screen-state', function (state) {
+      screen.ariaPressed = String(state.active);
+      screenLabel(state.busy ? 'translatingScreen' : 'translateScreen');
+      if (state.error) screenError(state.error);
+      else translationMessage(screenMessage);
+    });
+
+    screen.addEventListener('click', async function () {
+      if (screen.disabled) return;
+      // The same button must remain available to stop a pending continuous request.
+      var once = !translationSettings.continuous;
+      if (once) {
+        screen.disabled = true;
+        screenLabel('translatingScreen');
+      }
+      translationMessage(screenMessage);
+      var result = await api.invoke('translation:screenshot').catch(function () { return null; });
+      if (once) {
+        screen.disabled = false;
+        screenLabel('translateScreen');
+      }
+      if (!result?.ok) screenError(result?.error);
     });
   }
 

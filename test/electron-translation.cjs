@@ -46,7 +46,7 @@ if (mac) {
 const key = 'placeholder-test-secret';
 const requests = [];
 let probes = 0, confirmations = 0, images = 0;
-const screenshotGate = Promise.withResolvers();
+let screenshotGate = Promise.withResolvers();
 const detailGate = Promise.withResolvers();
 const finishGate = Promise.withResolvers();
 require('electron').dialog.showMessageBox = async (_, options) => {
@@ -139,12 +139,27 @@ async function verify() {
   const win = await until(() => BrowserWindow.getAllWindows()[0], 'window');
   const ui = code => win.webContents.executeJavaScript(code);
   const click = selector => ui(`document.querySelector(${JSON.stringify(selector)}).click()`);
+  function press(contents, x, y) {
+    for (const type of ['mouseDown', 'mouseUp']) {
+      contents.sendInputEvent({ type, x, y, button: 'left', clickCount: 1 });
+    }
+  }
   const config = () => ui("mtAigis.invoke('config:get').then(c => c.translation)");
   const overlay = () => webContents.getAllWebContents().find(w => w.getURL().endsWith('/native-overlay.html'));
   const modal = async code => (await until(() => {
     const contents = overlay();
     return contents && !contents.isLoading() && contents;
   }, 'overlay ready')).executeJavaScript(code);
+  const button = '#btn-translate-screen';
+  const pressed = () => ui("document.querySelector('#btn-translate-screen').ariaPressed === 'true'");
+  const opened = () => modal("document.querySelector('#translation-image').naturalWidth > 0");
+  async function toggleMode(enabled) {
+    await click('.tab[data-page=settings]');
+    await click('#translation-continuous');
+    await click('#translation-save');
+    await until(async () => (await config()).continuous === enabled, 'save continuous mode');
+    await click('.tab[data-page=game]');
+  }
   const picture = async (name, contents) => {
     await wait(220);
     if (visible && mac && process.env.MT_AIGIS_TEST_OUTPUT) {
@@ -164,7 +179,7 @@ async function verify() {
     let image;
     try {
       image = await until(async () => {
-        try { return await contents.capturePage(); }
+        try { return await contents.capturePage(undefined, { stayHidden: !visible }); }
         catch (error) {
           if (!error.message.includes('display surface not available')) throw error;
           contents.invalidate();
@@ -195,6 +210,7 @@ async function verify() {
   const frame = await until(() => game.mainFrame.framesInSubtree.find(f => f.url === frameUrl), 'game frame');
   await until(() => frame.executeJavaScript('!!window.__MT_AIGIS_CLICKER__'), 'canvas');
   assert.equal((await config()).autoNews, false);
+  assert.equal((await config()).continuous, false);
   assert.equal((await config()).localOcr, true);
   await click('#btn-translate-screen');
   await until(() => ui("!!document.querySelector('#translation-screen-message').textContent"), 'missing config');
@@ -212,8 +228,16 @@ async function verify() {
     assert.ok(await ui(`(() => {
       const control = document.querySelector('#translation-local-ocr');
       const ocr = control.getBoundingClientRect();
+      const toggle = document.querySelector('#translation-continuous');
+      const continuous = toggle.getBoundingClientRect();
       const news = document.querySelector('#translation-auto-news').getBoundingClientRect();
+      const actions = document.querySelector('.game-actions');
+      const boxes = [...actions.children].filter(el => el.offsetWidth).map(el => el.getBoundingClientRect());
       return control.checked && control.labels[0].textContent === 'OCR' &&
+        boxes.every((box, i) => !i || box.left >= boxes[i - 1].right) &&
+        boxes.at(-1).right <= actions.getBoundingClientRect().right &&
+        !toggle.checked && toggle.labels[0].textContent.trim() && ocr.bottom < continuous.top &&
+        continuous.right === news.right && continuous.width === news.width && continuous.bottom < news.top &&
         ocr.width > 0 && ocr.width === news.width && ocr.right === news.right && ocr.bottom < news.top;
     })()`));
   }
@@ -233,7 +257,7 @@ async function verify() {
   assert.equal((await config()).autoNews, false);
   await click('#translation-save');
   await until(async () => (await config()).autoNews, 'saved translation settings');
-  assert.deepEqual(await config(), { endpoint, hasKey: true, model: 'fixture', autoNews: true, localOcr: true });
+  assert.deepEqual(await config(), { endpoint, hasKey: true, model: 'fixture', autoNews: true, localOcr: true, continuous: false });
   assert.equal(await ui("document.querySelector('#translation-key').value"), '');
   await until(() => ui("document.querySelector('.game-news-title').textContent === '公告'"), 'translated title');
   await ui("document.querySelector('#translation-settings').scrollIntoView({block:'center',behavior:'instant'})");
@@ -304,6 +328,20 @@ async function verify() {
     await until(() => modal("document.querySelector('#translation-lines').textContent === '欢迎回来'"), 'local overlay');
     await modal("document.querySelector('#translation-lines > div').click()");
     await until(() => modal("!document.querySelector('dialog').open"), 'close local overlay');
+    await toggleMode(true);
+    await click(button);
+    await until(opened, 'continuous local OCR', 20000);
+    assert.equal(await pressed(), true);
+    const { width, height } = win.contentView.children.find(v => v.webContents === game).getBounds();
+    await frame.executeJavaScript("window.localClicks = 0; document.addEventListener('click', () => localClicks++); void 0");
+    press(overlay(), Math.floor(width / 2), Math.floor(height / 2));
+    await until(() => frame.executeJavaScript('localClicks === 1'), 'OCR click on canvas');
+    await until(async () => !(await opened()), 'dismiss local screenshot');
+    await until(opened, 'cached local OCR result');
+    assert.equal(images, 0);
+    assert.deepEqual(requests.slice(2), [['おかえりなさい'], ['おかえりなさい']]);
+    await toggleMode(false);
+    await until(async () => !(await opened()) && !(await pressed()), 'disable from preferences');
   }
   const imageIndex = requests.length;
   await click('.tab[data-page=settings]');
@@ -336,8 +374,11 @@ async function verify() {
   const elapsed = Date.now() - start;
   await picture('overlay', overlay());
   const firstImage = await modal("document.querySelector('#translation-image').src");
+  await frame.executeJavaScript(`window.gameClicks = []; document.addEventListener('click', event =>
+    gameClicks.push([event.clientX, event.clientY, event.isTrusted])); void 0`);
   await modal("document.querySelector('#translation-lines > div').click()");
   await until(() => modal("!document.querySelector('#translation-image').hasAttribute('src')"), 'close before reuse');
+  assert.deepEqual(await frame.executeJavaScript('gameClicks'), []);
   await click('#btn-translate-screen');
   await until(() => modal("document.querySelector('#translation-image').naturalWidth > 0"), 'cached screenshot');
   assert.ok(await modal("document.querySelector('#translation-image').src") === firstImage);
@@ -346,6 +387,10 @@ async function verify() {
   const view = win.contentView.children.find(v => v.webContents === game);
   const layer = win.contentView.children.find(v => v.webContents === overlay());
   assert.deepEqual(layer.getBounds(), view.getBounds());
+  const target = await game.executeJavaScript(`(() => {
+    const rect = document.querySelector('#game_frame').getBoundingClientRect();
+    return [(rect.left + rect.width * 0.25) / innerWidth, (rect.top + rect.height * 0.7) / innerHeight];
+  })()`);
   win.setContentSize(1032, 640);
   await wait(400);
   assert.deepEqual(layer.getBounds(), view.getBounds());
@@ -361,27 +406,109 @@ async function verify() {
     assert.ok(await modal("document.querySelector('dialog').open"));
   }
   assert.ok(await modal("!document.querySelector('#native-overlay-close').getClientRects().length"));
-  await frame.executeJavaScript("window.gameClicks = 0; document.addEventListener('click', () => gameClicks++); void 0");
-  await modal("document.querySelector('#translation-lines > div').click()");
+  const [x, y] = await modal(`(() => {
+    const rect = document.querySelector('#translation-image').getBoundingClientRect();
+    return [Math.round(rect.left + rect.width * ${target[0]}), Math.round(rect.top + rect.height * ${target[1]})];
+  })()`);
+  // Exercise the foreground case too, with no preexisting debugger connection.
+  if (game.debugger.isAttached()) game.debugger.detach();
+  press(overlay(), x, y);
   await until(() => modal("!document.querySelector('#translation-image').hasAttribute('src')"), 'release image');
-  assert.equal(await frame.executeJavaScript('gameClicks'), 0);
+  await until(() => frame.executeJavaScript('gameClicks.length'), 'forwarded click after resize');
+  const clicks = await frame.executeJavaScript('gameClicks');
+  assert.equal(clicks.length, 1);
+  assert.ok(clicks[0][2] && Math.abs(clicks[0][0] - 240) <= 2 && Math.abs(clicks[0][1] - 448) <= 2, JSON.stringify(clicks));
+  await wait(400);
+  assert.equal(await modal("document.querySelector('dialog').open"), false);
+  assert.equal(images, 1);
   assert.ok(await ui("document.querySelector('#btn-translate-screen svg').getClientRects().length > 0"));
   assert.ok(await frame.executeJavaScript('ticks') > ticks);
   assert.equal(gameLoads, 1);
+  assert.equal(requests.length, imageIndex + 1);
+
+  const count = () => frame.executeJavaScript('gameClicks.length');
+  await toggleMode(true);
+  assert.equal(await pressed(), false);
+  assert.equal(images, 1);
+  await click(button);
+  await until(opened, 'immediate translation');
+  assert.equal(await pressed(), true);
+  assert.equal(images, 2);
+  await picture('continuous', win.webContents);
+  let captures = 0;
+  const capture = game.capturePage.bind(game);
+  game.capturePage = (...args) => { captures++; return capture(...args); };
+  await wait(400);
+  assert.equal(captures, 0);
+  // Forward the first click through a translated label. Two more clicks on
+  // the live cross-origin canvas must not be dropped or cause extra captures.
+  press(overlay(), 300, 360);
+  await until(async () => (await count()) === 2, 'continuous click');
+  if (!game.debugger.isAttached()) game.debugger.attach('1.3');
+  async function gameClick() {
+    for (const [type, buttons] of [['mousePressed', 1], ['mouseReleased', 0]]) {
+      await game.debugger.sendCommand('Input.dispatchMouseEvent', { type, x: 300, y: 360, button: 'left', buttons, clickCount: 1 });
+    }
+  }
+  await gameClick();
+  await gameClick();
+  await until(async () => (await count()) === 4, 'rapid canvas clicks');
+  assert.equal(captures, 0);
+  await until(opened, 'cached translation after rapid clicks');
+  assert.equal(captures, 1);
+  assert.equal(images, 2);
+  press(overlay(), 300, 360);
+  await until(async () => (await count()) === 5, 'click before minimize');
+  win.emit('minimize');
+  await wait(400);
+  win.emit('restore');
+  await wait(350);
+  assert.equal(captures, 1);
+  assert.equal(await opened(), false);
+  assert.equal(await pressed(), true);
+  await frame.executeJavaScript("ctx.fillStyle = '#4a3322'; ctx.fillRect(0, 0, 200, 200)");
+  await gameClick();
+  await until(opened, 'translation resumed by next click');
+  assert.equal(images, 3);
+  assert.equal(captures, 2);
+  await click(button);
+  await until(async () => !(await pressed()) && !(await opened()), 'stop clears overlay');
+  await gameClick();
+  await wait(400);
+  assert.equal(await count(), 7);
+  assert.equal(captures, 2);
+  // Hold the provider response so the real button has to cancel an in-flight request.
+  await frame.executeJavaScript("ctx.fillStyle = '#331122'; ctx.fillRect(0, 0, 200, 200)");
+  await wait(100);
+  screenshotGate = Promise.withResolvers();
+  await click(button);
+  await until(() => images === 4, 'request in flight');
+  assert.ok(await ui("document.querySelector('#btn-translate-screen:enabled[aria-pressed=true][aria-busy=true]') !== null"));
+  await click(button);
+  await until(async () => !(await pressed()), 'stop during request');
+  screenshotGate.resolve();
+  await wait(400);
+  assert.equal(await opened(), false);
+  assert.equal(captures, 3);
+  assert.equal(requests.length, imageIndex + 4);
+  game.capturePage = capture;
+  await toggleMode(false);
   await game.loadURL('https://accounts.dmm.com/login');
   assert.equal(await game.executeJavaScript("!!document.querySelector('input[type=password]')"), true);
-  assert.equal(requests.length, imageIndex + 1);
+  assert.equal(requests.length, imageIndex + 4);
   assert.ok(await ui(`(() => {
     const button = document.querySelector('#btn-translate-screen');
-    return button.nextElementSibling.matches('.volume-control') && button.querySelector('svg') &&
+    const icon = button.querySelector('svg').getBoundingClientRect();
+    return button.nextElementSibling.matches('.volume-control') && button.offsetWidth === 40 &&
+      button.offsetHeight === 40 && icon.width === 20 && icon.height === 20 &&
       !button.textContent.trim() && button.getBoundingClientRect().right <= button.nextElementSibling.getBoundingClientRect().left;
   })()`));
   await click('#btn-translate-screen');
   await until(() => modal("document.querySelector('#translation-image').naturalWidth > 0"), 'login translation');
   const imageAspect = await modal("document.querySelector('#translation-image').naturalWidth / document.querySelector('#translation-image').naturalHeight");
   assert.ok(Math.abs(imageAspect - view.getBounds().width / view.getBounds().height) < 0.01);
-  assert.equal(requests.length, imageIndex + 2);
-  assert.equal(images, 2);
+  assert.equal(requests.length, imageIndex + 5);
+  assert.equal(images, 5);
   assert.deepEqual(layer.getBounds(), view.getBounds());
   assert.equal(probes, 1);
   overlay().sendInputEvent({ type: 'keyDown', keyCode: 'Escape' });

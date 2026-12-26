@@ -259,7 +259,7 @@ function hostFixture(t, { config = defaultConfig(), store = { save() {} }, deskt
     BOTTOM_BAR_H: 52, SIDEBAR_OPEN_WIDTH: 360, SIDEBAR_CLOSED_WIDTH: 44, sidebarCollapsed: false,
     mainWindow, gameView, overlayView, currentConfig: config,
     store: { getStatus: () => ({ healthy: true }), ...store }, setTimeout, clearTimeout,
-    app, miniWindowMode: null, miniWindowTask: null, miniWindowOpacity: 100,
+    app, miniWindowMode: null, miniWindowTask: null, miniWindowOpacity: 100, screenSession: null,
     gameContentReady: true, gameContentSize: { width: 960, height: 640 }, gameContentEpoch: 0,
     gameViewLoadingMasked: false, gameViewFallbackHidden: false,
     overlayState: null, updatePrompt: null, clickerWarningTask: null, sidebarTransitionActive: false, quitAfterFlush: false,
@@ -307,7 +307,10 @@ test('resizes and restores the same window without moving the live game or overl
 
   window.contentView.addChildView = () => assert.fail('A view was added again during the switch');
   window.contentView.removeChildView = () => assert.fail('A view was removed during the switch');
+  let pauses = 0;
+  h.context.screenSession = { pause() { pauses++; } };
   assert.deepEqual(await Promise.all([h.open(), h.open()]), [true, true]);
+  assert.equal(pauses, 1);
   assert.deepEqual(window.getContentSize(), [480, 368]);
   assert.deepEqual(window.getMinimumSize(), [320, 228]);
   assert.deepEqual([gameView.bounds.width, gameView.bounds.height], [480, 320]);

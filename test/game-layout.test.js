@@ -138,7 +138,7 @@ function native(h, options = {}) {
     SIDEBAR_TRANSITION_TIMEOUT: 600, sidebarTransition: null, sidebarTransitionSequence: 0,
     sidebarCollapsed: !!options.collapsed, sidebarTransitionActive: false, gameViewAttached: true,
     layoutPresentationTimer: null, overlayState: null, overlayView: null, overlayReady: null,
-    miniWindowMode: null, miniWindowTask: null, gameBackgroundActivity: null,
+    miniWindowMode: null, miniWindowTask: null, gameBackgroundActivity: null, screenSession: null,
     gameContentReady: true, gameContentSize: options.gameSize || null, gameContentEpoch: 0, updatePrompt: null,
     currentConfig: { view: { sidebarCollapsed: !!options.collapsed } },
     clickerFrames: new Map(), clickerWarningAbort: null, stopGameClicker() {},
@@ -343,7 +343,10 @@ test('macOS keeps the live game surface through transient and repeated Dock resi
     n.context.updateLayout(false);
     h.time.advance(100);
     const writes = h.styleWrites;
+    let pauses = 0;
+    n.context.screenSession = { pause() { pauses++; } };
     n.context.mainWindow.minimize();
+    assert.equal(pauses, 1);
     for (const [width, height] of [[1, 1], [1, 760], [1320, 48], [1320, 760]]) {
       n.setSize(width, height);
       n.context.updateLayout();

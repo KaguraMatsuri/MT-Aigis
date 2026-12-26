@@ -40,7 +40,7 @@ async function harness(autoNews = true) {
     'translation:detail': () => ({ title: 'Title', body: 'Body' }),
   };
   const byId = id => nodes[id] ??= element();
-  const config = { endpoint: 'https://example.com/chat/completions', model: 'model', hasKey: true, autoNews, localOcr: true };
+  const config = { endpoint: 'https://example.com/chat/completions', model: 'model', hasKey: true, autoNews, localOcr: true, continuous: false };
   const context = vm.createContext({
     document: { createElement: element }, byId,
     currentLanguage: 'en', newsCategoryKeys: { important: 'important' }, t: key => key,
@@ -202,6 +202,42 @@ test('manual screen translation blocks double-clicks and exposes only localized 
   h.handlers['translation:screenshot'] = () => ({ ok: false, error: 'cancelled' });
   await screen.fire('click');
   assert.equal(message.textContent, '');
+});
+
+test('continuous mode only takes effect on save and can be stopped while busy', async () => {
+  const h = await harness(false);
+  const field = h.byId('translation-continuous');
+  const button = h.byId('btn-translate-screen');
+  const toggle = () => {
+    field.checked = !field.checked;
+    h.byId('translation-fields').fire('input', field);
+  };
+  assert.equal(field.checked, false);
+  toggle();
+  assert.equal(h.context.translationSettings.continuous, false);
+  h.byId('translation-cancel').fire('click');
+  assert.equal(field.checked, false);
+  toggle();
+  h.handlers['translation:save'] = ({ continuous }) => ({ ok: true, translation: { ...h.config, continuous } });
+  await h.byId('translation-settings').fire('submit');
+  assert.equal(h.sent('translation:save')[0].continuous, true);
+  assert.equal(button.ariaPressed, 'false');
+  h.handlers['translation:screenshot'] = () => ({ ok: true });
+  await button.fire('click');
+  const state = h.listeners['translation:screen-state'];
+  state({ active: true, busy: true });
+  assert.equal(button.disabled, false);
+  assert.equal(button.ariaPressed, 'true');
+  assert.equal(button.ariaBusy, 'true');
+  state({ active: true, busy: false, error: 'failed' });
+  assert.equal(h.byId('translation-screen-message').textContent, 'translationFailed');
+  state({ active: true, busy: true });
+  assert.equal(h.byId('translation-screen-message').textContent, '');
+  await button.fire('click');
+  assert.equal(h.sent('translation:screenshot').length, 2);
+  state({ active: false, busy: false });
+  assert.equal(button.ariaBusy, 'false');
+  assert.equal(button.ariaPressed, 'false');
 });
 
 test('notice failures keep the source and distinguish API problems', async () => {

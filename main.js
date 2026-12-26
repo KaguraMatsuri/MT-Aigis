@@ -29,7 +29,8 @@ const { installGameBackgroundActivity } = require('./lib/game-background');
 const { getGameProxyConfig } = require('./lib/game-proxy');
 const { createMiniWindowControls } = require('./lib/mini-window');
 const { CONNECTION_TESTS, createGameTranslator, resolveTranslationSettings, publicTranslationSettings } = require('./lib/game-translation');
-const { captureGameImage } = require('./lib/game-capture');
+const { captureGameImage, gameFrame, gameClickPoint } = require('./lib/game-capture');
+const { createContinuousTranslation, isClick } = require('./lib/continuous-translation');
 const {
   getAutofillSuggestion,
   getAutofillValues,
@@ -1320,7 +1321,10 @@ function createWindow() {
   if (DESKTOP.alwaysOnTop) mainWindow.setAlwaysOnTop(!!currentConfig.view.alwaysOnTop);
 
   trackWindowVisibility(mainWindow);
-  mainWindow.once('closed', resetTranslations);
+  mainWindow.once('closed', () => {
+    stopContinuousTranslation();
+    resetTranslations();
+  });
   mainWindow.loadFile(path.join(__dirname, 'ui', 'index.html'));
   mainWindow.once('ready-to-show', () => {
     updateLayout(false);
@@ -1339,10 +1343,12 @@ function createWindow() {
     syncGameClicker();
   });
   mainWindow.on('hide', () => {
+    screenSession?.pause();
     stopUnitScroll();
     if (miniWindowMode) stopGameClicker();
   });
   mainWindow.on('minimize', () => {
+    screenSession?.pause();
     stopUnitScroll();
     if (miniWindowMode) stopGameClicker();
     if (sidebarTransitionActive) updateLayout(false);
@@ -1526,6 +1532,7 @@ async function enterMiniWindow(window, view) {
       window, screen, currentConfig.view.miniWindowRevealOnHover, view.webContents, miniWindowOpacity, DESKTOP
     );
     miniWindowMode = mode;
+    screenSession?.pause();
     if (DESKTOP.miniOpacity) window.setOpacity(miniWindowOpacity / 100);
     sendToRenderer('window:mini:state', { ...mode.controls.update(), desktop: DESKTOP });
     if (window.isMaximized()) window.unmaximize();
@@ -1638,6 +1645,7 @@ function createGameView() {
 
   gameView.webContents.on('did-start-navigation', (details, url, isInPlace, isMainFrame) => {
     if (details.isMainFrame || isMainFrame || clickerFrames.has(details.frame)) {
+      screenSession?.pause();
       cancelTranslation('screenshot');
       if (overlayState?.kind === 'game-translation') closeOverlay();
     }
@@ -1713,6 +1721,11 @@ function createGameView() {
     releaseGameClickerKey();
   });
   gameView.webContents.on('before-mouse-event', handleUnitScrollMouse);
+  contents.on('before-mouse-event', (_, mouse) => {
+    // Both ordinary clicks and clicks forwarded from the overlay arrive here.
+    if (!screenSession || (mouse.type !== 'mouseDown' && mouse.type !== 'mouseUp')) return;
+    if (gameView?.webContents === contents && !overlayState && canTranslateScreen()) screenSession.mouse(mouse);
+  });
   gameView.webContents.on('before-input-event', (event, input) => {
     handleUnitScrollKey(input);
     handleGameClickerKey(input);
@@ -1905,6 +1918,7 @@ function normalizeConfig(rawConfig) {
       apiKey: typeof translation.apiKey === 'string' ? translation.apiKey : '',
       autoNews: translation.autoNews === true,
       localOcr: translation.localOcr !== false,
+      continuous: translation.continuous === true,
     },
     proxy: source.proxy?.enabled ? { ...source.proxy } : {
       ...base.proxy,
@@ -2025,7 +2039,7 @@ function normalizeOverlayState(payload, previous) {
       return [{ text, x, y, width: Math.min(width, 1 - x), height: Math.min(height, 1 - y) }];
     }) : [];
     if (!image || !(aspect >= 0.1 && aspect <= 10) || !lines.length) return null;
-    return { kind, image, aspect, lines,
+    return { kind, image, aspect, lines, geometry: source.geometry,
       title: appText('translateScreen'), closeLabel: appText('updateProgressClose'), language: effectiveLanguage() };
   }
   if (!['game-news', 'app-update', 'app-update-progress', 'clicker-consent'].includes(kind)) return null;
@@ -2056,6 +2070,7 @@ function isUpdateOverlay(kind) {
 }
 
 let translationClient = null;
+let screenSession = null;
 const translationTasks = new Map();
 
 function cancelTranslation(kind) {
@@ -2069,6 +2084,59 @@ function resetTranslations() {
   for (const kind of translationTasks.keys()) cancelTranslation(kind);
   translationClient = null;
   if (overlayState?.kind === 'game-translation') closeOverlay();
+}
+
+function stopContinuousTranslation() {
+  if (!screenSession) return;
+  screenSession.pause();
+  screenSession = null;
+  if (overlayState?.kind === 'game-translation') closeOverlay();
+  sendToRenderer('translation:screen-state', { active: false, busy: false });
+}
+
+function canTranslateScreen() {
+  return mainWindow && !mainWindow.isDestroyed() && !mainWindow.isMinimized() &&
+    gameView && gameViewAttached && !gameView.webContents.isDestroyed() &&
+    !gameViewLoadingMasked && !gameViewFallbackHidden && !sidebarTransitionActive &&
+    !gameProxyBlocked && !miniWindowMode;
+}
+
+function screenGeometry(view) {
+  const { width, height } = view.getBounds();
+  const game = isGameUrl(view.webContents.getURL()) ? gameContentSize || { width: 960, height: 640 } : null;
+  return { width, height, frame: gameFrame({ width, height }, game, getZoomFactor()) };
+}
+
+async function forwardTranslationClick(mouse) {
+  const view = gameView;
+  const point = canTranslateScreen() && gameClickPoint(mouse, overlayState.geometry, screenGeometry(view));
+  closeOverlay();
+  if (!point || view !== gameView || !canTranslateScreen()) return;
+  // sendInputEvent hits only the outer page when the game iframe is in
+  // another process. Chromium's hit test routes this pair into that frame.
+  const contents = view.webContents;
+  const debuggerApi = contents.debugger;
+  let attachedHere = false;
+  try {
+    contents.focus();
+    if (!debuggerApi.isAttached()) {
+      debuggerApi.attach('1.3');
+      attachedHere = true;
+    }
+    const input = { ...point, button: 'left', clickCount: 1 };
+    await Promise.all([
+      debuggerApi.sendCommand('Input.dispatchMouseEvent', { ...input, type: 'mousePressed', buttons: 1 }),
+      debuggerApi.sendCommand('Input.dispatchMouseEvent', { ...input, type: 'mouseReleased', buttons: 0 }),
+    ]);
+  } catch {
+    // Never retry a partially delivered click against a changed page.
+    debugLog('translation-click-interrupted');
+  } finally {
+    if (attachedHere && !contents.isDestroyed() && debuggerApi.isAttached()) {
+      debuggerApi.detach();
+      gameBackgroundActivity?.sync();
+    }
+  }
 }
 
 function applyOverlayBounds() {
@@ -2102,6 +2170,19 @@ function ensureOverlayView() {
   overlayView.setVisible(false);
   const view = overlayView;
   const contents = view.webContents;
+  let press = null;
+  contents.on('before-mouse-event', (event, mouse) => {
+    if (view !== overlayView || overlayState?.kind !== 'game-translation' || mouse.button !== 'left') return;
+    if (mouse.type === 'mouseDown') press = { mouse, geometry: overlayState.geometry };
+    if (mouse.type !== 'mouseUp') return;
+    const down = press;
+    press = null;
+    if (!down || down.geometry !== overlayState.geometry || !isClick(down.mouse, mouse)) return;
+    // Consume the original release so a delayed DOM click cannot close a newer overlay.
+    event.preventDefault();
+    forwardTranslationClick(mouse);
+  });
+  contents.on('blur', () => { press = null; });
   contents.setWindowOpenHandler(() => ({ action: 'deny' }));
   contents.on('will-navigate', (event) => event.preventDefault());
   contents.on('render-process-gone', () => recoverUpdateProgress(view));
@@ -2120,7 +2201,10 @@ async function showOverlay(payload, signal) {
   if (!mainWindow || mainWindow.isDestroyed() || signal?.aborted) return false;
   const nextState = normalizeOverlayState(payload, null);
   if (!nextState) return false;
-  if (nextState.kind !== 'game-translation') cancelTranslation('screenshot');
+  if (nextState.kind !== 'game-translation') {
+    screenSession?.pause();
+    cancelTranslation('screenshot');
+  }
   if (overlayState?.kind === 'game-news') cancelTranslation('detail');
   const blockedByUpdate = () => !isUpdateOverlay(nextState.kind) &&
     (isUpdateOverlay(overlayState?.kind) || updateProgressFallback || (gameViewFallbackHidden && updatePrompt));
@@ -3707,6 +3791,8 @@ ipcMain.handle('translation:save', (event, input) => {
     return { ok: false, error: 'storage' };
   }
   currentConfig = next;
+  if (!value.continuous || !value.endpoint) stopContinuousTranslation();
+  else screenSession?.pause();
   resetTranslations();
   return { ok: true, translation: publicTranslationSettings(value) };
 });
@@ -3775,22 +3861,37 @@ ipcMain.handle('translation:detail', (event, url) => {
 });
 
 ipcMain.handle('translation:screenshot', (event) => {
-  const unavailable = { ok: false, error: 'unavailable' };
-  if (!isWindowControlSender(event)) return unavailable;
+  if (!isWindowControlSender(event)) return { ok: false, error: 'unavailable' };
+  if (screenSession) {
+    stopContinuousTranslation();
+    return { ok: true };
+  }
   if (!currentConfig.translation.endpoint) return { ok: false, error: 'config' };
+  if (!currentConfig.translation.continuous) return translateGameScreen();
+  if (!canTranslateScreen() || overlayState) return { ok: false, error: 'unavailable' };
+  screenSession = createContinuousTranslation({
+    translate: translateGameScreen,
+    cancel: () => cancelTranslation('screenshot'),
+    notify: state => sendToRenderer('translation:screen-state', state),
+  });
+  screenSession.run();
+  return { ok: true };
+});
+
+function translateGameScreen() {
+  const unavailable = { ok: false, error: 'unavailable' };
   const view = gameView;
-  if (!view || view.webContents.isDestroyed()) return unavailable;
+  if (!canTranslateScreen() || overlayState) return unavailable;
   const url = view.webContents.getURL();
-  const visible = () => gameView === view && gameViewAttached && !view.webContents.isDestroyed() &&
-    view.webContents.getURL() === url && !gameViewLoadingMasked && !gameViewFallbackHidden &&
-    !overlayState && !sidebarTransitionActive && !gameProxyBlocked && !miniWindowMode;
-  if (!visible()) return unavailable;
+  const epoch = gameContentEpoch;
   const cancelled = { ok: false, error: 'cancelled' };
   return runTranslation('screenshot', view, cancelled, async (api, signal) => {
-    const current = () => !signal.aborted && visible();
+    const current = () => !signal.aborted && gameView === view && gameContentEpoch === epoch &&
+      canTranslateScreen() && !overlayState && view.webContents.getURL() === url;
     try {
+      const geometry = screenGeometry(view);
       const shot = await captureGameImage(view, current);
-      if (!shot) return unavailable;
+      if (!shot || !current()) return unavailable;
       // Only an explicit, saved opt-out permits sending the game image.
       const translated = currentConfig.translation.localOcr === false
         ? await api.translateScreenshot(shot.png, signal)
@@ -3799,14 +3900,14 @@ ipcMain.handle('translation:screenshot', (event) => {
       if (!translated?.length) return { ok: false, error: 'empty' };
       const opened = await showOverlay({
         kind: 'game-translation', image: 'data:image/png;base64,' + shot.png.toString('base64'),
-        aspect: shot.aspect, lines: translated,
+        aspect: shot.aspect, lines: translated, geometry,
       }, signal);
       return opened ? { ok: true } : unavailable;
     } catch (error) {
       return { ok: false, error: 'failed' };
     }
   });
-});
+}
 
 ipcMain.handle('game-news:list', (_, force) => {
   return getGameNews(Boolean(force));
@@ -3959,6 +4060,7 @@ ipcMain.handle('scroll:set-mode', (event, mode) => {
 });
 
 ipcMain.handle('language:set', (_, language) => {
+  screenSession?.pause();
   resetTranslations();
   return setLanguage(language);
 });
