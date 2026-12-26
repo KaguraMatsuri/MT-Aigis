@@ -1,0 +1,114 @@
+use super::*;
+
+#[test]
+fn validates_sizes_before_allocating_tensors() {
+    assert!(Frame::new(&[], 0, 1, 3).is_none());
+    assert!(Frame::new(&[], usize::MAX, usize::MAX, 4).is_none());
+    assert!(Frame::new(&[0; 5], 2, 1, 3).is_none());
+    assert!(Frame::new(&[0; 2], 1, 1, 2).is_none());
+    let f = Frame::new(&[0; 3], 1, 1, 3).unwrap();
+    assert!(f.regions(&mut [0.; 32]).is_none());
+    assert!(f.regions(&mut [f32::NAN; 1024]).is_none());
+    assert!(f.regions(&mut [0.; 1024]).unwrap().is_empty());
+}
+
+#[test]
+fn planar_bgr_keeps_padding_neutral_and_hides_transparent_pixels() {
+    let rgb = Frame::new(&[255, 0, 0], 1, 1, 3).unwrap();
+    let region = rgb.regions(&mut [1.; 1024]).unwrap()[0];
+    let input = rgb.recognizer_input(region).unwrap();
+    assert_eq!(input.shape, [1, 3, 48, 64]);
+    assert_eq!(input.data[0], -1.);
+    assert_eq!(input.data[48 * 64], -1.);
+    assert_eq!(input.data[2 * 48 * 64], 1.);
+    assert_eq!(input.data[48], 0.);
+    let rgba = Frame::new(&[255, 0, 0, 0], 1, 1, 4).unwrap();
+    let black = Frame::new(&[0; 3], 1, 1, 3).unwrap();
+    assert_eq!(rgba.detector_input().data, black.detector_input().data);
+}
+
+#[test]
+fn anchored_boxes_survive_resizing_and_edge_clipping() {
+    for (width, height) in [
+        (1, 1),
+        (540, 360),
+        (1133, 689),
+        (640, 960),
+        (1920, 1280),
+        (3840, 2160),
+    ] {
+        let pixels = vec![0; width * height * 3];
+        let f = Frame::new(&pixels, width, height, 3).unwrap();
+        let (w, h) = f.map_size();
+        assert!(w <= DET_SIDE && h <= DET_SIDE && w % 32 == 0 && h % 32 == 0);
+        for (left, top) in [(0, 0), (w / 2, h / 2), (w - 4, h - 4)] {
+            let mut map = vec![0.; w * h];
+            for y in top..top + 4 {
+                map[y * w + left..y * w + left + 4].fill(0.9);
+            }
+            let boxes = f.regions(&mut map).unwrap();
+            assert_eq!(boxes.len(), 1);
+            let [x, y, bw, bh] = f.normalized(boxes[0]);
+            assert!(x >= 0. && y >= 0. && bw > 0. && bh > 0.);
+            assert!(x + bw <= 1. && y + bh <= 1.);
+            assert!(x <= left as f64 / w as f64 && y <= top as f64 / h as f64);
+            assert!(x + bw >= (left + 4) as f64 / w as f64 - f64::EPSILON);
+            assert!(y + bh >= (top + 4) as f64 / h as f64 - f64::EPSILON);
+            assert!(f.recognizer_input(boxes[0]).is_some());
+        }
+    }
+}
+
+#[test]
+fn joins_nearby_fragments_but_preserves_dialogue_lines_and_buttons() {
+    let r = |left, top, width| Region {
+        left,
+        top,
+        width,
+        height: 20,
+    };
+    let joined = join_lines(vec![
+        r(103, 10, 50),
+        r(10, 11, 90),
+        r(10, 28, 90),
+        r(155, 10, 18),
+    ]);
+    assert_eq!(joined.len(), 3);
+    assert_eq!((joined[0].width, joined[0].height), (143, 21));
+    assert_eq!(joined[1].width, 18);
+    assert_eq!(joined[2].top, 28);
+    assert_eq!(join_lines(vec![r(0, 0, 60), r(76, 0, 60)]).len(), 2);
+}
+
+#[test]
+fn rejects_noisy_screens_above_the_overlay_limit() {
+    let pixels = vec![0; 128 * 128 * 3];
+    let f = Frame::new(&pixels, 128, 128, 3).unwrap();
+    let mut map = vec![0.; 128 * 128];
+    for (i, p) in map.iter_mut().enumerate() {
+        if i % 6 < 3 && (i / 128) % 6 < 3 {
+            *p = 0.95;
+        }
+    }
+    assert!(f.regions(&mut map).is_none());
+}
+
+#[test]
+fn ctc_handles_blanks_repeats_spaces_and_mismatched_dictionaries() {
+    let keys = ["あ".to_string(), "神".to_string(), " ".to_string()];
+    let mut scores = Vec::new();
+    for index in [0, 1, 1, 0, 1, 3, 2, 2, 0] {
+        let mut row = [0.; 4];
+        row[index] = 1.;
+        scores.extend(row);
+    }
+    assert_eq!(decode(&scores, 4, &keys), Some(("ああ 神".to_string(), 1.)));
+    assert_eq!(
+        decode(&[1., 0., 0., 0.], 4, &keys),
+        Some((String::new(), 0.))
+    );
+    assert!(decode(&scores, 3, &keys).is_none());
+    assert!(decode(&scores[1..], 4, &keys).is_none());
+    scores[1] = f32::NAN;
+    assert!(decode(&scores, 4, &keys).is_none());
+}
