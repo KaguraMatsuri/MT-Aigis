@@ -17,12 +17,12 @@ function section(start, end) {
 }
 
 function container(url = 'https://osapi.dmm.com/gadgets/ifr') {
-  const pending = [], widths = [];
+  const pending = [], widths = [], watched = new Map();
   let observe, scans = 0;
   function node(id) {
     const attributes = new Map(), styles = new Map();
     return {
-      id, children: [], parentElement: null,
+      id, nodeType: 1, children: [], parentElement: null,
       style: {
         setProperty(key, value) {
           if (id === 'aigis' && key === 'width') widths.push(value);
@@ -43,16 +43,30 @@ function container(url = 'https://osapi.dmm.com/gadgets/ifr') {
   body.parentElement = html; html.children = [body];
   wrapper.parentElement = body; footer.parentElement = body; body.children = [wrapper, footer];
   header.parentElement = wrapper; frame.parentElement = wrapper; wrapper.children = [header, frame];
+  const frames = [frame];
   const context = vm.createContext({
     window: {}, location: { href: url }, URL, Node: { ELEMENT_NODE: 1 },
-    document: { documentElement: html, body, querySelectorAll() { scans++; return [frame]; }, addEventListener() {} },
-    MutationObserver: class { constructor(callback) { observe = callback; } observe() {} },
+    document: { documentElement: html, body, querySelectorAll() { scans++; return frames; }, addEventListener() {} },
+    MutationObserver: class {
+      constructor(callback) { observe = callback; }
+      observe(target, options) { watched.set(target, options); }
+      disconnect() { watched.clear(); }
+    },
     requestAnimationFrame(callback) { pending.push(callback); },
   });
   return {
-    context, html, body, wrapper, header, footer, frame, widths, gameNodes: [canvas, dialog, audio, communication],
+    context, html, body, wrapper, header, footer, frame, frames, node, widths, gameNodes: [canvas, dialog, audio, communication],
     get scans() { return scans; },
-    mutate(records) { observe(records); },
+    mutate(records) {
+      const changes = records.filter(({ target = wrapper }) => {
+        for (let parent = target; parent; parent = parent.parentElement) {
+          const options = watched.get(parent);
+          if (options?.childList && (target === parent || options.subtree)) return true;
+        }
+        return false;
+      });
+      if (changes.length) observe(changes);
+    },
     flush() { for (const callback of pending.splice(0)) callback(); },
   };
 }
@@ -146,6 +160,60 @@ test('ignores text-only changes and coalesces element changes without losing the
   c.flush();
   assert.equal(c.scans, 3);
   assert.deepEqual(c.widths, ['1100px', '1100px', '1100px']);
+});
+
+test('hidden widgets do not rescan the container and replacing a game ancestor restarts discovery', async () => {
+  const c = container(), n = native();
+  n.context.gameContentSize = { width: 1100, height: 740 };
+  await n.context.focusGameContainer(n.frame(null, { url: c.context.location.href, container: c }));
+  const change = (target, addedNodes, removedNodes = []) => {
+    c.mutate([{ target, addedNodes, removedNodes }]);
+    c.flush();
+  };
+  for (let i = 0; i < 60; i++) change(i % 2 ? c.header : c.footer, [c.node('ticker')]);
+  assert.equal(c.scans, 1);
+  assert.deepEqual(c.widths, ['1100px']);
+  const banner = c.node('banner');
+  banner.parentElement = c.wrapper;
+  c.wrapper.children.push(banner);
+  change(c.wrapper, [banner]);
+  assert.equal(banner.style.getPropertyValue('display'), 'none');
+  assert.equal(c.scans, 2);
+
+  const replacement = c.node('replacement'), nested = c.node('nested');
+  replacement.parentElement = c.body;
+  c.body.children = [replacement, c.footer];
+  c.wrapper.parentElement = null;
+  c.frames.length = 0;
+  change(c.body, [replacement], [c.wrapper]);
+  assert.equal(c.scans, 3);
+  nested.parentElement = replacement;
+  replacement.children.push(nested);
+  change(replacement, [nested]);
+  const frame = c.node('game2');
+  frame.src = c.frame.src;
+  frame.parentElement = nested;
+  nested.children.push(frame);
+  c.frames.push(frame);
+  change(nested, [frame]);
+  assert.equal(frame.style.getPropertyValue('width'), '1100px');
+  assert.equal(frame.style.getPropertyValue('height'), '740px');
+  assert.equal(c.scans, 5);
+  change(c.wrapper, [c.node('detached')]);
+  change(c.footer, [c.node('ticker')]);
+  assert.equal(c.scans, 5);
+  nested.children.length = 0;
+  c.frames.length = 0;
+  change(nested, [], [frame]);
+  assert.equal(c.scans, 6);
+  const next = c.node('game3');
+  next.src = frame.src;
+  next.parentElement = replacement;
+  replacement.children.push(next);
+  c.frames.push(next);
+  change(replacement, [next]);
+  assert.equal(next.style.getPropertyValue('height'), '740px');
+  assert.equal(nested.style.getPropertyValue('display'), 'none');
 });
 
 test('filters the new DMM wrapper on load and sizes it from the playable canvas before reveal', async () => {

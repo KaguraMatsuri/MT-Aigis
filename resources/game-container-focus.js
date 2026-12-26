@@ -46,6 +46,7 @@
   function hideOutsideGamePath(frame) {
     let current = frame;
     while (current && current.parentElement && current.parentElement !== document.documentElement) {
+      observer.observe(current.parentElement, { childList: true });
       for (const sibling of current.parentElement.children) {
         if (sibling !== current) setStyle(sibling, 'display', 'none');
       }
@@ -69,6 +70,10 @@
     if (document.body) setStyle(document.body, 'visibility', 'hidden');
 
     const frame = findGameFrame();
+    // Search the whole document until the game exists. Once isolated, only
+    // direct siblings or removal of a node on its path can affect the game.
+    observer.disconnect();
+    observer.observe(document.documentElement, { childList: true, subtree: !frame });
     if (!frame) return { installed: true, focused: false };
 
     hideOutsideGamePath(frame);
