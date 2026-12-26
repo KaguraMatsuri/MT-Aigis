@@ -1082,6 +1082,7 @@
     var endpoint = byId('translation-endpoint');
     var key = byId('translation-key');
     var model = byId('translation-model');
+    var localOcr = byId('translation-local-ocr');
     var autoNews = byId('translation-auto-news');
     var save = byId('translation-save');
     var message = byId('translation-message');
@@ -1092,7 +1093,7 @@
       var saved = translationSettings;
       var sameEndpoint = endpoint.value.trim() === saved.endpoint;
       var changed = !sameEndpoint || key.value !== '' || model.value.trim() !== saved.model ||
-        autoNews.checked !== saved.autoNews;
+        localOcr.checked !== saved.localOcr || autoNews.checked !== saved.autoNews;
       byId('translation-key-hint').hidden = !saved.hasKey || !sameEndpoint;
       byId('translation-cancel').disabled = !changed;
       save.disabled = !changed || fields.disabled;
@@ -1102,6 +1103,7 @@
       endpoint.value = translationSettings.endpoint;
       key.value = '';
       model.value = translationSettings.model;
+      localOcr.checked = translationSettings.localOcr;
       autoNews.checked = translationSettings.autoNews;
       syncControls();
     }
@@ -1130,7 +1132,7 @@
     function draft() {
       return {
         endpoint: endpoint.value.trim(), model: model.value.trim(),
-        apiKey: key.value.trim(), autoNews: autoNews.checked,
+        apiKey: key.value.trim(), autoNews: autoNews.checked, localOcr: localOcr.checked,
       };
     }
 

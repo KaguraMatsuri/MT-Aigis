@@ -2,6 +2,7 @@ const assert = require('node:assert/strict');
 const { once } = require('node:events');
 const http = require('node:http');
 const test = require('node:test');
+const { defaultConfig } = require('../lib/secure-config');
 const { createGameTranslator, resolveTranslationSettings, publicTranslationSettings, MAX_IMAGE_BYTES } = require('../lib/game-translation');
 
 function completion(rows) {
@@ -14,12 +15,13 @@ test('validates translation settings without exposing the saved key', () => {
     model: 'old-model',
     apiKey: 'secret',
     autoNews: true,
+    localOcr: true,
   };
   assert.deepEqual(resolveTranslationSettings({
     endpoint: previous.endpoint, model: previous.model, apiKey: '', autoNews: true,
   }, previous).value, previous);
   assert.deepEqual(publicTranslationSettings(previous), {
-    endpoint: previous.endpoint, model: previous.model, hasKey: true, autoNews: true,
+    endpoint: previous.endpoint, model: previous.model, hasKey: true, autoNews: true, localOcr: true,
   });
   assert.equal(resolveTranslationSettings({
     endpoint: 'http://192.168.1.2/v1/chat/completions', model: 'local', apiKey: 'key', autoNews: false,
@@ -28,8 +30,23 @@ test('validates translation settings without exposing the saved key', () => {
     endpoint: 'https://other.example/v1/chat/completions', model: 'local', apiKey: '', autoNews: false,
   }, previous).error, 'key');
   assert.deepEqual(resolveTranslationSettings({ endpoint: '', model: '', apiKey: '', autoNews: false }).value, {
-    endpoint: '', model: '', apiKey: '', autoNews: false,
+    endpoint: '', model: '', apiKey: '', autoNews: false, localOcr: true,
   });
+});
+
+test('only explicit false allows image uploads, including after loading existing settings', () => {
+  assert.equal(defaultConfig().translation.localOcr, true);
+  const previous = { endpoint: 'https://example.com/v1/chat/completions', model: 'model', apiKey: 'secret', autoNews: true };
+  assert.deepEqual(resolveTranslationSettings(previous).value, { ...previous, localOcr: true });
+  for (const localOcr of [null, undefined, 0, 'false', {}, true, false]) {
+    const input = { ...previous, apiKey: '', localOcr };
+    const saved = resolveTranslationSettings(input, previous).value;
+    assert.deepEqual(saved, { ...previous, localOcr: localOcr !== false });
+    assert.deepEqual(resolveTranslationSettings(saved).value, saved);
+    assert.equal(publicTranslationSettings(saved).localOcr, localOcr !== false);
+  }
+  const cleared = { ...defaultConfig().translation, localOcr: false };
+  assert.deepEqual(resolveTranslationSettings(cleared, previous).value, cleared);
 });
 
 async function provider(t, respond) {

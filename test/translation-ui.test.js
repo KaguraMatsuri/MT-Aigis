@@ -40,7 +40,7 @@ async function harness(autoNews = true) {
     'translation:detail': () => ({ title: 'Title', body: 'Body' }),
   };
   const byId = id => nodes[id] ??= element();
-  const config = { endpoint: 'https://example.com/chat/completions', model: 'model', hasKey: true, autoNews };
+  const config = { endpoint: 'https://example.com/chat/completions', model: 'model', hasKey: true, autoNews, localOcr: true };
   const context = vm.createContext({
     document: { createElement: element }, byId,
     currentLanguage: 'en', newsCategoryKeys: { important: 'important' }, t: key => key,
@@ -98,6 +98,36 @@ test('translation preferences isolate drafts, reset cancelled secrets and preven
   assert.equal(key.value, '');
   assert.equal(fields.disabled, false);
   assert.equal(byId('translation-save').disabled, true);
+});
+
+test('OCR drafts survive failed saves and only a saved mode changes the checkbox baseline', async () => {
+  const { byId, config, handlers, sent } = await harness();
+  const ocr = byId('translation-local-ocr');
+  const save = byId('translation-save');
+  const toggle = () => {
+    ocr.checked = !ocr.checked;
+    byId('translation-fields').fire('input', ocr);
+  };
+  assert.equal(ocr.checked, true);
+  assert.equal(save.disabled, true);
+  toggle();
+  assert.equal(save.disabled, false);
+  handlers['translation:save'] = () => ({ ok: false, error: 'storage' });
+  await byId('translation-settings').fire('submit');
+  assert.equal(sent('translation:save')[0].localOcr, false);
+  assert.equal(ocr.checked, false);
+  assert.equal(save.disabled, false);
+  byId('translation-cancel').fire('click');
+  assert.equal(ocr.checked, true);
+  toggle();
+  handlers['translation:save'] = ({ localOcr }) => ({ ok: true, translation: { ...config, localOcr } });
+  await byId('translation-settings').fire('submit');
+  assert.equal(ocr.checked, false);
+  assert.equal(save.disabled, true);
+  toggle();
+  byId('translation-cancel').fire('click');
+  assert.equal(ocr.checked, false);
+  assert.equal(byId('translation-auto-news').checked, true);
 });
 
 test('disabled translation leaves notices original and never sends title or body requests', async () => {

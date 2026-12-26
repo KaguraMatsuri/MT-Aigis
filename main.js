@@ -1904,6 +1904,7 @@ function normalizeConfig(rawConfig) {
       model: typeof translation.model === 'string' ? translation.model : '',
       apiKey: typeof translation.apiKey === 'string' ? translation.apiKey : '',
       autoNews: translation.autoNews === true,
+      localOcr: translation.localOcr !== false,
     },
     proxy: source.proxy?.enabled ? { ...source.proxy } : {
       ...base.proxy,
@@ -3790,7 +3791,10 @@ ipcMain.handle('translation:screenshot', (event) => {
     try {
       const shot = await captureGameImage(view, current);
       if (!shot) return unavailable;
-      const translated = await api.translateScreenshot(shot.png, signal);
+      // Only an explicit, saved opt-out permits sending the game image.
+      const translated = currentConfig.translation.localOcr === false
+        ? await api.translateScreenshot(shot.png, signal)
+        : await api.translateOcrScreenshot(shot.png, undefined, signal);
       if (!current()) return cancelled;
       if (!translated?.length) return { ok: false, error: 'empty' };
       const opened = await showOverlay({

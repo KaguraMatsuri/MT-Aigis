@@ -1,5 +1,5 @@
 // Run with electron test/electron-translation.cjs. Only --visible opens a desktop window.
-// The app, provider, game and profile are isolated. The provider receives the full game image.
+// Add --ocr after npm run ocr:build to exercise the real worker against the local fixture.
 const { app, BrowserWindow, session, webContents } = require('electron');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -45,7 +45,7 @@ if (mac) {
 
 const key = 'placeholder-test-secret';
 const requests = [];
-let probes = 0, confirmations = 0;
+let probes = 0, confirmations = 0, images = 0;
 const screenshotGate = Promise.withResolvers();
 const detailGate = Promise.withResolvers();
 const finishGate = Promise.withResolvers();
@@ -82,6 +82,7 @@ const server = http.createServer(async (request, response) => {
   const screenshot = Array.isArray(messages[1].content);
   let rows;
   if (screenshot) {
+    images++;
     await screenshotGate.promise;
     const image = messages[1].content.find(part => part.type === 'image_url')?.image_url?.url;
     assert.match(image || '', /^data:image\/png;base64,/);
@@ -91,6 +92,7 @@ const server = http.createServer(async (request, response) => {
   } else {
     assert.doesNotMatch(data, /image_url|base64|data:image/);
     rows = JSON.parse(messages[1].content);
+    for (const row of rows) assert.deepEqual(Object.keys(row).sort(), ['id', 'text']);
   }
   requests.push(rows.map(row => row.text));
 
@@ -193,11 +195,29 @@ async function verify() {
   const frame = await until(() => game.mainFrame.framesInSubtree.find(f => f.url === frameUrl), 'game frame');
   await until(() => frame.executeJavaScript('!!window.__MT_AIGIS_CLICKER__'), 'canvas');
   assert.equal((await config()).autoNews, false);
+  assert.equal((await config()).localOcr, true);
   await click('#btn-translate-screen');
   await until(() => ui("!!document.querySelector('#translation-screen-message').textContent"), 'missing config');
   await click('.tab[data-page=settings]');
-  await ui(`document.querySelector('#language-select').value='zh';
-    document.querySelector('#language-select').dispatchEvent(new Event('change'));
+  assert.ok(await ui("document.querySelector('#translation-local-ocr').checked"));
+  await click('#translation-local-ocr');
+  assert.equal((await config()).localOcr, true);
+  await click('#translation-cancel');
+  assert.ok(await ui("document.querySelector('#translation-local-ocr').checked"));
+  for (const language of ['en', 'ja', 'zh-Hant', 'zh']) {
+    await ui(`document.querySelector('#language-select').value='${language}';
+      document.querySelector('#language-select').dispatchEvent(new Event('change'));`);
+    const lang = language === 'zh' ? 'zh-CN' : language;
+    await until(() => ui(`document.documentElement.lang === '${lang}'`), 'language ' + lang);
+    assert.ok(await ui(`(() => {
+      const control = document.querySelector('#translation-local-ocr');
+      const ocr = control.getBoundingClientRect();
+      const news = document.querySelector('#translation-auto-news').getBoundingClientRect();
+      return control.checked && control.labels[0].textContent === 'OCR' &&
+        ocr.width > 0 && ocr.width === news.width && ocr.right === news.right && ocr.bottom < news.top;
+    })()`));
+  }
+  await ui(`
     for(const [id,value] of Object.entries(${JSON.stringify({ endpoint, key, model: 'fixture' })})){
       const f=document.getElementById('translation-'+id);f.value=value;f.dispatchEvent(new Event('input',{bubbles:true}));
     }
@@ -213,7 +233,7 @@ async function verify() {
   assert.equal((await config()).autoNews, false);
   await click('#translation-save');
   await until(async () => (await config()).autoNews, 'saved translation settings');
-  assert.deepEqual(await config(), { endpoint, hasKey: true, model: 'fixture', autoNews: true });
+  assert.deepEqual(await config(), { endpoint, hasKey: true, model: 'fixture', autoNews: true, localOcr: true });
   assert.equal(await ui("document.querySelector('#translation-key').value"), '');
   await until(() => ui("document.querySelector('.game-news-title').textContent === '公告'"), 'translated title');
   await ui("document.querySelector('#translation-settings').scrollIntoView({block:'center',behavior:'instant'})");
@@ -267,6 +287,30 @@ async function verify() {
     return result;
   })()`), { campaignHidden: true, menuVisible: true, frameStable: true });
   await picture('game', game);
+  // The isolated copy initially has no OCR binary. A failure must never upload the image.
+  await click('#btn-translate-screen');
+  await until(() => ui("!document.querySelector('#btn-translate-screen').disabled"), 'failed local OCR');
+  assert.ok(await ui("document.querySelector('#translation-screen-message').textContent"));
+  assert.equal(images, 0);
+  assert.equal(requests.length, 2);
+  if (process.argv.includes('--ocr')) {
+    fs.mkdirSync(path.join(source, 'build'));
+    fs.symlinkSync(path.join(root, 'build', 'ocr'), path.join(source, 'build', 'ocr'),
+      process.platform === 'win32' ? 'junction' : 'dir');
+    await click('#btn-translate-screen');
+    await until(() => ui("!document.querySelector('#btn-translate-screen').disabled"), 'local OCR', 20000);
+    assert.equal(images, 0);
+    assert.deepEqual(requests.slice(2), [['おかえりなさい']]);
+    await until(() => modal("document.querySelector('#translation-lines').textContent === '欢迎回来'"), 'local overlay');
+    await modal("document.querySelector('#translation-lines > div').click()");
+    await until(() => modal("!document.querySelector('dialog').open"), 'close local overlay');
+  }
+  const imageIndex = requests.length;
+  await click('.tab[data-page=settings]');
+  await click('#translation-local-ocr');
+  await click('#translation-save');
+  await until(async () => (await config()).localOcr === false, 'saved full-image mode');
+  await click('.tab[data-page=game]');
   const ticks = await frame.executeJavaScript('ticks');
   const start = Date.now();
   await click('#btn-translate-screen');
@@ -284,9 +328,10 @@ async function verify() {
   const status = await ui("document.querySelector('#translation-screen-message').textContent");
   assert.equal(status, '');
   await until(() => modal("document.querySelector('#translation-image').naturalWidth > 0"), 'overlay image');
-  assert.equal(requests.length, 3);
+  assert.equal(images, 1);
+  assert.equal(requests.length, imageIndex + 1);
   assert.equal(probes, 1);
-  assert.ok(requests[2].some(text => text.includes('おかえりなさい')), JSON.stringify(requests[2]));
+  assert.ok(requests[imageIndex].some(text => text.includes('おかえりなさい')), JSON.stringify(requests[imageIndex]));
   assert.ok(await modal("document.querySelector('#translation-lines').textContent.includes('欢迎回来')"));
   const elapsed = Date.now() - start;
   await picture('overlay', overlay());
@@ -297,7 +342,7 @@ async function verify() {
   await until(() => modal("document.querySelector('#translation-image').naturalWidth > 0"), 'cached screenshot');
   assert.ok(await modal("document.querySelector('#translation-image').src") === firstImage);
   assert.ok(await modal("document.querySelector('#translation-lines').textContent.includes('欢迎回来')"));
-  assert.equal(requests.length, 3);
+  assert.equal(requests.length, imageIndex + 1);
   const view = win.contentView.children.find(v => v.webContents === game);
   const layer = win.contentView.children.find(v => v.webContents === overlay());
   assert.deepEqual(layer.getBounds(), view.getBounds());
@@ -325,7 +370,7 @@ async function verify() {
   assert.equal(gameLoads, 1);
   await game.loadURL('https://accounts.dmm.com/login');
   assert.equal(await game.executeJavaScript("!!document.querySelector('input[type=password]')"), true);
-  assert.equal(requests.length, 3);
+  assert.equal(requests.length, imageIndex + 1);
   assert.ok(await ui(`(() => {
     const button = document.querySelector('#btn-translate-screen');
     return button.nextElementSibling.matches('.volume-control') && button.querySelector('svg') &&
@@ -335,7 +380,8 @@ async function verify() {
   await until(() => modal("document.querySelector('#translation-image').naturalWidth > 0"), 'login translation');
   const imageAspect = await modal("document.querySelector('#translation-image').naturalWidth / document.querySelector('#translation-image').naturalHeight");
   assert.ok(Math.abs(imageAspect - view.getBounds().width / view.getBounds().height) < 0.01);
-  assert.equal(requests.length, 4);
+  assert.equal(requests.length, imageIndex + 2);
+  assert.equal(images, 2);
   assert.deepEqual(layer.getBounds(), view.getBounds());
   assert.equal(probes, 1);
   overlay().sendInputEvent({ type: 'keyDown', keyCode: 'Escape' });
