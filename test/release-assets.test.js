@@ -62,7 +62,11 @@ test('builds releases without requiring an unavailable Xcode 26 actool', () => {
     { target: 'dmg', arch: ['arm64'] },
     { target: 'zip', arch: ['arm64'] },
   ]);
-  assert.match(releaseWorkflow, /-c\.mac\.icon=resources\/icon\.png/);
+  const macBuild = require('js-yaml').load(releaseWorkflow).jobs.macos.steps
+    .find(step => step.run?.startsWith('npm run dist:mac -- '));
+  assert.ok(macBuild, 'Missing macOS packaging step');
+  const args = (packageJson.scripts['dist:mac'] + ' ' + macBuild.run).split(/\s+/);
+  assert.deepEqual(args.filter(arg => arg.startsWith('-c.mac.icon=')), ['-c.mac.icon=resources/icon.png']);
   assert.match(releaseWorkflow, /dist\/MT-Aigis-\$\{version\}-arm64\.dmg/);
   assert.match(releaseWorkflow, /dist\/MT-Aigis-\$\{version\}-arm64\.zip/);
   assert.match(releaseWorkflow, /dist\/latest-mac\.yml/);

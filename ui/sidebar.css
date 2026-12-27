@@ -1356,7 +1356,7 @@ select {
 .game-actions .volume-control {
   margin-left: 0;
   display: grid;
-  grid-template-columns: auto minmax(28px, 100px) auto;
+  grid-template-columns: auto minmax(17px, 100px) auto;
   gap: clamp(2px, 5vw - 32px, 8px);
   white-space: nowrap;
   flex-shrink: 2;
@@ -1365,6 +1365,10 @@ select {
 .game-actions .volume-control input[type="range"] {
   min-width: 0;
   width: 100%;
+}
+
+.game-actions .volume-control output {
+  min-width: max-content;
 }
 
 .game-actions:has(#unit-scroll-buttons:not([hidden])) .mute-toggle,
