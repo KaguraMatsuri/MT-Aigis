@@ -8,9 +8,25 @@
   var openButton = document.getElementById('native-overlay-open');
   var currentUrl = '';
   var currentKind = '';
+  var capturedGame = null;
   if (!api || !dialog) return;
 
+  function fitTranslation() {
+    var rect = translationBounds(capturedGame, { width: window.innerWidth, height: window.innerHeight });
+    var style = document.getElementById('translation-frame').style;
+    style.inset = 'auto';
+    style.left = rect.x + 'px';
+    style.top = rect.y + 'px';
+    style.width = rect.width + 'px';
+    style.height = rect.height + 'px';
+  }
+
   function clearTranslation() {
+    if (capturedGame) {
+      window.removeEventListener('resize', fitTranslation);
+      document.getElementById('translation-frame').removeAttribute('style');
+      capturedGame = null;
+    }
     var image = document.getElementById('translation-image');
     image.onload = image.onerror = null;
     image.removeAttribute('src');
@@ -144,6 +160,11 @@
     }
     if (!fragment.childElementCount) return false;
     document.getElementById('translation-frame').style.setProperty('--image-aspect', state.aspect);
+    if (state.geometry?.game) {
+      capturedGame = state.geometry;
+      fitTranslation();
+      window.addEventListener('resize', fitTranslation);
+    }
     lines.replaceChildren(fragment);
     var image = document.getElementById('translation-image');
     if (story.length) {

@@ -515,9 +515,95 @@ async function verify() {
   assert.equal(requests.length, imageIndex + 4);
   game.capturePage = capture;
   await toggleMode(false);
+
+  // Hold a response across several story advances without navigating the iframe.
+  for (const continuous of [false, true]) {
+    if (continuous) await toggleMode(true);
+    const startClicks = await count();
+    const before = images;
+    screenshotGate = Promise.withResolvers();
+    await click(button);
+    await until(() => images === before + 1, 'delayed story request');
+    for (let i = 0; i < 5; i++) await gameClick();
+    await until(async () => (await count()) === startClicks + 5, 'skip while waiting');
+    await until(() => ui("document.querySelector('#btn-translate-screen').ariaBusy !== 'true'"), 'obsolete request cancelled');
+    await frame.executeJavaScript("ctx.fillStyle = '#584232'; ctx.fillRect(0, 0, 200, 200)");
+    screenshotGate.resolve();
+    await wait(80);
+    assert.equal(await opened(), false);
+    assert.equal(images, before + 1);
+    assert.equal(await ui("document.querySelector('#translation-screen-message').textContent"), '');
+    if (!continuous) {
+      await wait(350);
+      assert.equal(await opened(), false);
+      assert.equal(images, before + 1);
+    }
+  }
+  await until(opened, 'translation of final story page');
+  assert.equal(images, 7);
+  // Start the next click inside the 50 ms press forwarded by the overlay.
+  const down = Promise.withResolvers();
+  function onDown(_, mouse) {
+    if (mouse.type === 'mouseDown') down.resolve();
+  }
+  game.on('before-mouse-event', onDown);
+  press(overlay(), 265, 360);
+  await down.promise;
+  game.removeListener('before-mouse-event', onDown);
+  for (let i = 0; i < 3; i++) {
+    await gameClick();
+    await wait(25);
+  }
+  await until(opened, 'reopen after overlapping clicks');
+  assert.equal(await count(), 21);
+  const burst = await frame.executeJavaScript('gameClicks.slice(-4)');
+  assert.ok(burst.every((p, i) => p[2] && Math.abs(p[0] - (i ? 300 : 265) * 960 / view.getBounds().width) <= 2),
+    JSON.stringify(burst));
+  assert.equal(images, 7);
+  await click(button);
+  await until(async () => !(await pressed()) && !(await opened()), 'end story');
+  await toggleMode(false);
+
+  // Resize once during capture and again during inference. Only the local
+  // capture should repeat. The remote request must be reused at the new size.
+  const held = Promise.withResolvers(), release = Promise.withResolvers();
+  screenshotGate = Promise.withResolvers();
+  let shots = 0;
+  game.capturePage = async (...args) => {
+    const image = await capture(...args);
+    if (++shots === 1) {
+      held.resolve();
+      await release.promise;
+    }
+    return image;
+  };
+  await click(button);
+  await held.promise;
+  win.setContentSize(1080, 680);
+  await wait(240);
+  release.resolve();
+  await until(() => images === 8, 'request after resize');
+  assert.equal(shots, 2);
+  const sourceSize = view.getBounds();
+  win.setContentSize(1580, 960);
+  await wait(240);
+  screenshotGate.resolve();
+  await until(opened, 'resize while waiting for translation');
+  assert.deepEqual(layer.getBounds(), view.getBounds());
+  const size = view.getBounds();
+  assert.notEqual(size.width, sourceSize.width);
+  const rect = await modal("document.querySelector('#translation-frame').getBoundingClientRect().toJSON()");
+  const scale = Math.min(size.width / 960, size.height / 640) /
+    Math.min(sourceSize.width / 960, sourceSize.height / 640);
+  assert.ok(Math.abs(rect.width - sourceSize.width * scale) < 1, JSON.stringify({ rect, size, sourceSize }));
+  assert.ok(Math.abs(rect.height - sourceSize.height * scale) < 1);
+  assert.equal(shots, 2);
+  game.capturePage = capture;
+  await modal("document.querySelector('#translation-lines > div').click()");
+  await until(async () => !(await opened()), 'close after resize');
   await game.loadURL('https://accounts.dmm.com/login');
   assert.equal(await game.executeJavaScript("!!document.querySelector('input[type=password]')"), true);
-  assert.equal(requests.length, imageIndex + 4);
+  assert.equal(requests.length, imageIndex + 8);
   assert.ok(await ui(`(() => {
     const button = document.querySelector('#btn-translate-screen');
     const icon = button.querySelector('svg').getBoundingClientRect();
@@ -529,8 +615,8 @@ async function verify() {
   await until(() => modal("document.querySelector('#translation-image').naturalWidth > 0"), 'login translation');
   const imageAspect = await modal("document.querySelector('#translation-image').naturalWidth / document.querySelector('#translation-image').naturalHeight");
   assert.ok(Math.abs(imageAspect - view.getBounds().width / view.getBounds().height) < 0.01);
-  assert.equal(requests.length, imageIndex + 5);
-  assert.equal(images, 5);
+  assert.equal(requests.length, imageIndex + 9);
+  assert.equal(images, 9);
   assert.deepEqual(layer.getBounds(), view.getBounds());
   assert.equal(probes, 1);
   overlay().sendInputEvent({ type: 'keyDown', keyCode: 'Escape' });

@@ -54,7 +54,7 @@ async function verify() {
   const run = code => web.executeJavaScript(code);
   async function capture(width) {
     await run('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))');
-    const frame = await new Promise((resolve, reject) => {
+    let frame = await new Promise((resolve, reject) => {
       const timeout = setTimeout(() => reject(new Error('offscreen paint timed out')), 4000);
       function onPaint(_, dirty, image) {
         if (!image.isEmpty() && image.getSize().width !== width) {
@@ -63,12 +63,19 @@ async function verify() {
         }
         web.removeListener('paint', onPaint);
         clearTimeout(timeout);
-        resolve(image.isEmpty() ? web.capturePage(undefined, { stayHidden: true }) : image);
+        resolve(image);
       }
       web.on('paint', onPaint);
       web.invalidate();
     });
+    // Software offscreen paint can arrive before Chromium has committed its
+    // new surface. Read back on the next frame, outside the paint callback.
+    if (frame.isEmpty()) {
+      await run('new Promise(resolve => requestAnimationFrame(() => resolve(true)))');
+      frame = await web.capturePage(undefined, { stayHidden: true });
+    }
     const size = frame.getSize().width;
+    assert.equal(size, width);
     const shot = frame.crop({ x: 0, y: Math.round(size * 0.47), width: size, height: Math.round(size * 0.19) });
     assert.ok(!shot.isEmpty());
     return shot;
@@ -83,7 +90,9 @@ async function verify() {
     lines[1].text = '安娜';
     lines[2].text = light ? '循着轻快的哼唱声走去，只见一只猫正蹦蹦跳跳地往前走。' :
       'Following the sound of cheerful humming, I saw a cat skipping down the path.';
-    web.send('native-overlay:state', { kind: 'game-translation', image, lines, aspect: 1.5, language: light ? 'zh' : 'en' });
+    const game = { width: 960, height: 640 };
+    const geometry = { ...game, game, zoom: 1, frame: { x: 0, y: 0, ...game } };
+    web.send('native-overlay:state', { kind: 'game-translation', image, lines, geometry, aspect: 1.5, language: light ? 'zh' : 'en' });
     await run(`new Promise((resolve, reject) => {
       const timeout = setTimeout(() => reject(new Error('dialogue did not paint')), 4000);
       function check() {
@@ -134,9 +143,25 @@ async function verify() {
       assert.ok(translatedPixels > w, 'missing translated glyphs at ' + w);
       await run("document.querySelectorAll('[data-role]').forEach(el => el.style.visibility = '')");
     }
+    for (const [w, h, x, y, width, height] of [[1000, 500, 125, 0, 750, 500], [600, 580, 0, 90, 600, 400]]) {
+      win.setContentSize(w, h);
+      await run('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))');
+      const result = await run(`(() => {
+        const frame = document.querySelector('#translation-frame').getBoundingClientRect();
+        const dialogue = document.querySelector('[data-role=dialogue]');
+        const text = dialogue.getBoundingClientRect();
+        return { frame: [frame.x, frame.y, frame.width, frame.height], x: text.x, y: text.y,
+          size: parseFloat(getComputedStyle(dialogue).fontSize), overflow: dialogue.scrollHeight - dialogue.clientHeight };
+      })()`);
+      assert.deepEqual(result.frame, [x, y, width, height]);
+      assert.ok(Math.abs(result.x - x - lines[2].x * width) < 1 && Math.abs(result.y - y - lines[2].y * height) < 1);
+      assert.ok(Math.abs(result.size - initialSize * width / 960) < 0.1);
+      assert.ok(result.overflow <= 1);
+    }
     web.send('native-overlay:state', null);
     await run('new Promise(resolve => requestAnimationFrame(() => resolve(true)))');
     assert.ok(await run("!document.querySelector('#translation-lines > *') && !document.querySelector('#translation-image').hasAttribute('src')"));
+    assert.equal(await run("document.querySelector('#translation-frame').style.width"), '');
   }
   win.destroy();
 }

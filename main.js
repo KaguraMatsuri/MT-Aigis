@@ -30,6 +30,7 @@ const { getGameProxyConfig } = require('./lib/game-proxy');
 const { createMiniWindowControls } = require('./lib/mini-window');
 const { CONNECTION_TESTS, createGameTranslator, resolveTranslationSettings, publicTranslationSettings } = require('./lib/game-translation');
 const { captureGameImage, gameFrame, gameClickPoint } = require('./lib/game-capture');
+const { forwardGameClick } = require('./lib/translation-input');
 const { createContinuousTranslation } = require('./lib/continuous-translation');
 const {
   getAutofillSuggestion,
@@ -1723,10 +1724,15 @@ function createGameView() {
     releaseGameClickerKey();
   });
   gameView.webContents.on('before-mouse-event', handleUnitScrollMouse);
-  contents.on('before-mouse-event', (_, mouse) => {
+  contents.on('before-mouse-event', (event, mouse) => {
     // Both ordinary clicks and clicks forwarded from the overlay arrive here.
-    if (!screenSession || (mouse.type !== 'mouseDown' && mouse.type !== 'mouseUp')) return;
-    if (gameView?.webContents === contents && !overlayState && canTranslateScreen()) screenSession.mouse(mouse);
+    if (event.defaultPrevented || mouse.button !== 'left' ||
+        (mouse.type !== 'mouseDown' && mouse.type !== 'mouseUp')) return;
+    if (gameView?.webContents !== contents || overlayState) return;
+    // Advancing a story changes its canvas without changing URL or epoch.
+    if (!screenSession) {
+      if (mouse.type === 'mouseDown') cancelTranslation('screenshot');
+    } else if (canTranslateScreen()) screenSession.mouse(mouse);
   });
   gameView.webContents.on('before-input-event', (event, input) => {
     handleUnitScrollKey(input);
@@ -2123,30 +2129,25 @@ function canTranslateScreen() {
 function screenGeometry(view) {
   const { width, height } = view.getBounds();
   const game = isGameUrl(view.webContents.getURL()) ? gameContentSize || { width: 960, height: 640 } : null;
-  return { width, height, frame: gameFrame({ width, height }, game, getZoomFactor()) };
+  const zoom = getZoomFactor();
+  return { width, height, game, zoom, frame: gameFrame({ width, height }, game, zoom) };
 }
 
 async function forwardTranslationClick(mouse) {
   const view = gameView;
   const epoch = gameContentEpoch;
-  const point = canTranslateScreen() && gameClickPoint(mouse, overlayState.geometry, screenGeometry(view));
+  const geometry = canTranslateScreen() && screenGeometry(view);
+  const point = geometry && gameClickPoint(mouse, overlayState.geometry, geometry);
   closeOverlay(!!point);
   const current = () => view === gameView && epoch === gameContentEpoch && !view.webContents.isDestroyed();
   if (!point || !current() || !canTranslateScreen()) return;
   // sendInputEvent hits only the outer page when the game iframe is in
   // another process. Chromium's hit test routes this pair into that frame.
   try {
-    await gameBackgroundActivity.withGameInput(async debuggerApi => {
-      const send = (type, buttons) => debuggerApi.sendCommand('Input.dispatchMouseEvent', {
-        ...point, type, buttons, button: type === 'mouseMoved' ? 'none' : 'left', clickCount: type === 'mouseMoved' ? 0 : 1,
-      });
-      await send('mouseMoved', 0);
-      if (!current() || !canTranslateScreen() || overlayState) return;
-      await send('mousePressed', 1);
-      // Match the story clicker's hold so a frame-polled game sees the press.
-      await new Promise(resolve => setTimeout(resolve, 50));
-      if (current()) await send('mouseReleased', 0);
-    });
+    await gameBackgroundActivity.withGameInput(debuggerApi => forwardGameClick({
+      window: mainWindow, contents: view.webContents, debuggerApi, point, geometry, current,
+      active: () => canTranslateScreen() && !overlayState,
+    }));
   } catch {
     // Never retry a partially delivered click against a changed page.
     debugLog('translation-click-interrupted');
@@ -3901,8 +3902,7 @@ function translateGameScreen() {
     const current = () => !signal.aborted && gameView === view && gameContentEpoch === epoch &&
       canTranslateScreen() && !overlayState && view.webContents.getURL() === url;
     try {
-      const geometry = screenGeometry(view);
-      const shot = await captureGameImage(view, current);
+      const shot = await captureGameImage(view, current, () => screenGeometry(view), signal);
       if (!shot || !current()) return unavailable;
       // Only an explicit, saved opt-out permits sending the game image.
       const translated = currentConfig.translation.localOcr === false
@@ -3912,7 +3912,7 @@ function translateGameScreen() {
       if (!translated?.length) return { ok: false, error: 'empty' };
       const opened = await showOverlay({
         kind: 'game-translation', image: 'data:image/png;base64,' + shot.png.toString('base64'),
-        aspect: shot.aspect, lines: translated, geometry,
+        aspect: shot.aspect, lines: translated, geometry: shot.geometry,
       }, signal);
       return opened ? { ok: true } : unavailable;
     } catch (error) {
