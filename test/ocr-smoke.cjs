@@ -16,9 +16,10 @@ function read(name) {
     input, windowsHide: true, timeout: 30000,
     env: windows ? { SystemRoot: process.env.SystemRoot } : {},
   }));
-  for (const { text, x, y, width, height } of rows) {
+  for (const { text, x, y, width, height, score } of rows) {
     assert.ok(text.trim() && x >= 0 && y >= 0 && width > 0 && height > 0);
     assert.ok(x + width <= 1 + Number.EPSILON && y + height <= 1 + Number.EPSILON);
+    assert.ok(Number.isFinite(score) && score >= 0.5 && score <= 1);
   }
   return (expected, cx, cy) => {
     assert.ok(rows.some(({ text, x, y, width, height }) =>

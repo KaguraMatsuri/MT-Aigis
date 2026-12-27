@@ -11,7 +11,9 @@
   if (!api || !dialog) return;
 
   function clearTranslation() {
-    document.getElementById('translation-image').removeAttribute('src');
+    var image = document.getElementById('translation-image');
+    image.onload = image.onerror = null;
+    image.removeAttribute('src');
     document.getElementById('translation-lines').replaceChildren();
     dialog.setAttribute('aria-describedby', 'native-overlay-body');
   }
@@ -110,7 +112,11 @@
         [line.x, line.y, line.width, line.height].every(Number.isFinite) &&
         line.x >= 0 && line.y >= 0 && line.x < 1 && line.y < 1 && line.width > 0 && line.height > 0;
     });
-    for (var line of arrangeRows(visible, state.aspect)) {
+    var story = [];
+    // Local paragraphs already have their full bounds. Moving any of these
+    // blocks would uncover the original ink or move a menu over the dialogue.
+    var anchored = visible.some(function (line) { return line.regions?.length; });
+    for (var line of anchored ? visible : arrangeRows(visible, state.aspect)) {
       var block = document.createElement('div');
       block.textContent = line.text;
       var width = line.width;
@@ -118,21 +124,37 @@
       block.style.left = (line.x * 100) + '%';
       block.style.top = (line.y * 100) + '%';
       block.style.width = (width * 100) + '%';
-      block.style.minHeight = (line.minHeight * 100) + '%';
-      block.style.maxHeight = (line.maxHeight * 100) + '%';
+      block.style.minHeight = ((line.minHeight ?? height) * 100) + '%';
+      block.style.maxHeight = ((line.maxHeight ?? height) * 100) + '%';
+      if (line.regions?.length) {
+        block.style.visibility = 'hidden';
+        story.push({ block, line });
+      }
       // Size to the available area in image-relative units. Very long translations
       // can scroll within their box instead of covering neighbouring controls.
       var rows = line.text.split('\n').length;
       // Two Latin characters take roughly the width of one CJK character.
       var units = line.text.replace(/[\x20-\x7e]{2}/g, 'x').length;
-      var size = Math.min(height / (rows * state.aspect), Math.sqrt(width * height / (units * state.aspect)));
-      block.style.setProperty('--text-size', (size * 80) + 'cqw');
+      var size = 0.8 * Math.min(height / (rows * state.aspect), Math.sqrt(width * height / (units * state.aspect)));
+      // Anchored menus cannot grow down into the next row. Allow for their
+      // existing horizontal padding when fitting a short label.
+      if (anchored && !line.regions && rows === 1) size = Math.min(size, width / (units + 0.6));
+      block.style.setProperty('--text-size', (size * 100) + 'cqw');
       fragment.appendChild(block);
     }
     if (!fragment.childElementCount) return false;
     document.getElementById('translation-frame').style.setProperty('--image-aspect', state.aspect);
-    document.getElementById('translation-image').src = state.image;
     lines.replaceChildren(fragment);
+    var image = document.getElementById('translation-image');
+    if (story.length) {
+      image.onload = image.onerror = function () {
+        if (!image.complete) return;
+        image.onload = image.onerror = null;
+        if (image.naturalWidth) paintDialogue(image, story);
+        else for (var item of story) item.block.style.visibility = '';
+      };
+    }
+    image.src = state.image;
     dialog.setAttribute('aria-describedby', 'translation-lines');
     return true;
   }

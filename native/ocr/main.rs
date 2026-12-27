@@ -86,7 +86,10 @@ fn run() -> Result<Vec<Value>> {
         let (text, score) = ocr::decode(scores, shape[2] as usize, &keys).ok_or("decode")?;
         if score >= 0.5 && !text.trim().is_empty() {
             let [x, y, width, height] = frame.normalized(region);
-            lines.push(json!({"x":x,"y":y,"width":width,"height":height,"text":text}));
+            lines.push(json!({
+                "x": x, "y": y, "width": width, "height": height,
+                "text": text, "score": score.clamp(0.0, 1.0)
+            }));
         }
     }
     Ok(lines)

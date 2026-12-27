@@ -38,6 +38,11 @@
   object-fit: contain;
 }
 
+#translation-lines > img {
+  position: absolute;
+  pointer-events: none;
+}
+
 #translation-lines > div {
   position: absolute;
   display: grid;
@@ -54,6 +59,15 @@
   white-space: pre-line;
   user-select: text;
   -webkit-user-select: text;
+}
+
+#translation-lines > div[data-role] {
+  padding: 0;
+  background: transparent;
+  border-radius: 0;
+  font-size: var(--text-size);
+  line-height: var(--row-height);
+  text-wrap: balance;
 }
 
 [data-kind="game-translation"] .update-dialog-actions {

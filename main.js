@@ -2030,15 +2030,31 @@ function normalizeOverlayState(payload, previous) {
       /^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(source.image) && source.image.length <= 32 * 1024 * 1024
       ? source.image : '';
     const aspect = Number(source.aspect);
+    function rectangle(box) {
+      if (!box) return null;
+      const values = [box.x, box.y, box.width, box.height].map(Number);
+      const [x, y, width, height] = values;
+      if (!values.every(Number.isFinite) || x < 0 || y < 0 || x >= 1 || y >= 1 ||
+          width <= 0 || height <= 0) return null;
+      return { x, y, width: Math.min(width, 1 - x), height: Math.min(height, 1 - y) };
+    }
+    let remainingRegions = 256;
     const lines = Array.isArray(source.lines) ? source.lines.slice(0, 256).flatMap(line => {
       if (!line || typeof line.text !== 'string') return [];
-      const values = [line.x, line.y, line.width, line.height].map(Number);
-      if (!values.every(Number.isFinite) || values[0] < 0 || values[1] < 0 ||
-        values[0] >= 1 || values[1] >= 1 || values[2] <= 0 || values[3] <= 0) return [];
-      const [x, y, width, height] = values;
+      const box = rectangle(line);
       const text = line.text.trim().slice(0, 4000);
-      if (!text) return [];
-      return [{ text, x, y, width: Math.min(width, 1 - x), height: Math.min(height, 1 - y) }];
+      if (!text || !box) return [];
+      if ((line.role === 'dialogue' || line.role === 'speaker') && Array.isArray(line.regions) &&
+          line.regions.length && line.regions.length <= remainingRegions) {
+        const regions = line.regions.map(rectangle);
+        if (regions.every(r => r && r.x >= box.x && r.y >= box.y &&
+            r.x + r.width <= box.x + box.width + Number.EPSILON &&
+            r.y + r.height <= box.y + box.height + Number.EPSILON)) {
+          remainingRegions -= regions.length;
+          return [{ text, ...box, role: line.role, regions }];
+        }
+      }
+      return [{ text, ...box }];
     }) : [];
     if (!image || !(aspect >= 0.1 && aspect <= 10) || !lines.length) return null;
     return { kind, image, aspect, lines, geometry: source.geometry,

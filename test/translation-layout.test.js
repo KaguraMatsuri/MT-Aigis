@@ -159,3 +159,36 @@ test('long translations retain the next control as their scrolling boundary', ()
   assert.deepEqual(bounds(blocks[0]), [30, 510, 623, 35]);
   assert.equal(Math.round(parseFloat(blocks[0].style.maxHeight) * 6.6), 60);
 });
+
+test('local dialogue and menu positions stay fixed, even when OCR bounding boxes intersect', () => {
+  const upper = row('a', 30, 510, 650);
+  const lower = row('b', 30, 534, 335);
+  const dialogue = { ...row('translated', 30, 510, 650, 58.5), role: 'dialogue', regions: [upper, lower] };
+  const button = row('menu', 555, 546, 112, 28);
+  const blocks = render([dialogue, button]);
+  assert.deepEqual(blocks.map(bounds), [[30, 510, 650, 59], [555, 546, 112, 28]]);
+  assert.equal(blocks[0].style.visibility, 'hidden');
+  assert.equal(blocks[1].style.visibility, undefined);
+});
+
+test('only valid, bounded dialogue regions reach the local overlay', () => {
+  const main = fs.readFileSync(path.join(__dirname, '../main.js'), 'utf8');
+  const normalize = vm.runInNewContext(main.slice(main.indexOf('function normalizeOverlayState('),
+    main.indexOf('function isUpdateOverlay(')) + 'normalizeOverlayState', {
+    appText: () => '', effectiveLanguage: () => 'zh',
+  });
+  const box = { x: 0.1, y: 0.6, width: 0.5, height: 0.2 };
+  const part = { ...box, height: 0.1 };
+  const base = { ...box, text: 'a' };
+  const dialogue = { ...base, role: 'dialogue', regions: [part] };
+  const read = lines => JSON.parse(JSON.stringify(normalize({
+    kind: 'game-translation', aspect: 1.5, image: 'data:image/png;base64,AA==', lines,
+  }).lines));
+  assert.deepEqual(read([{ ...dialogue, regions: [{ ...part, text: 'private', score: 1 }] }]), [dialogue]);
+  for (const bad of [null, { ...part, x: -1 }, { ...part, height: NaN }, { ...part, y: 0.8 }]) {
+    assert.deepEqual(read([{ ...dialogue, regions: [bad] }]), [base]);
+  }
+  assert.deepEqual(read([{ ...dialogue, role: 'other' }]), [base]);
+  assert.deepEqual(read([{ ...dialogue, regions: Array(257).fill(part) }]), [base]);
+  assert.deepEqual(read([{ ...dialogue, regions: Array(256).fill(part) }, dialogue])[1], base);
+});
