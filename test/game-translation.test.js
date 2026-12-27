@@ -555,6 +555,72 @@ test('OCR joins same-line fragments and wrapped dialogue, retaining only local r
   });
 });
 
+test('bundled Aigis terms are unique and resolve consistently in each target language', () => {
+  const terms = require('../lib/aigis-terms.json');
+  const { speakerName, sceneTerms } = require('../lib/aigis-glossary');
+  const seen = new Set();
+  for (const [category, rows] of Object.entries(terms)) {
+    for (const row of rows) {
+      const [source] = row;
+      assert.equal(seen.has(source), false, source);
+      seen.add(source);
+      assert.equal(row.length, 4);
+      assert.ok(row.every(text => typeof text === 'string' && text && text.trim() === text));
+      const scene = [['dialogue', source + '、' + source + '。']];
+      for (const [index, language] of ['ja', 'zh', 'zh-Hant', 'en'].entries()) {
+        const name = ['characters', 'aliases', 'titles'].includes(category);
+        assert.equal(speakerName(source, language), name ? row[index] : source);
+        assert.equal(speakerName(source + '？', language), source + '？');
+        assert.equal(sceneTerms(scene, language), index ? JSON.stringify({ [source]: row[index] }) : null);
+      }
+    }
+  }
+});
+
+test('dialogue hints prefer complete terms and reject fragments and untrusted speaker text', () => {
+  const { sceneTerms } = require('../lib/aigis-glossary');
+  const scene = [
+    ['speaker', '新トラム'],
+    ['dialogue', '「銀腕を掲げし者トラム様が、魔界都市でメイジアーマーの援軍要請を？」'],
+    ['dialogue', '魔界都市は白の帝国に……'],
+  ];
+  assert.deepEqual(JSON.parse(sceneTerms(scene, 'zh')), {
+    銀腕を掲げし者トラム: '高举银腕者托拉姆', 魔界都市: '魔界都市', メイジアーマー: '魔导铠兵',
+    援軍要請: '请求援军', 白の帝国: '白之帝国',
+  });
+  assert.equal(sceneTerms([['dialogue', 'ストラム、セブンティー、トラムー。'], ['speaker', '新トラム']], 'zh'), null);
+});
+
+test('OCR fixes speaker names locally and scopes glossary hints to uncached dialogue only', async t => {
+  const { client, requests } = await provider(t);
+  const png = Buffer.from('89504e470d0a1a0a', 'hex');
+  const words = '「アンナさん、セブンは？」';
+  const scene = [
+    { text: 'トラム', x: 0.04, y: 0.72, width: 0.13, height: 0.05 },
+    { text: words, x: 0.04, y: 0.78, width: 0.55, height: 0.05 },
+  ];
+  for (const [language, tram, anna, seven] of [
+    ['zh', '托拉姆', '安娜', '小七'], ['zh-Hant', '托拉姆', '安娜', '小七'],
+    ['en', 'Tram', 'Anna', 'Seven'], ['ja', 'トラム', 'アンナ', 'セブン'],
+  ]) {
+    const api = client({ language });
+    const lines = await api.translateOcrScreenshot(png, async () => scene);
+    assert.deepEqual(lines.map(line => line.text), [tram, '>' + words]);
+    assert.deepEqual(requests.at(-1).rows, [{ id: 0, text: words }]);
+    const system = requests.at(-1).body.messages[0].content;
+    if (language === 'ja') assert.doesNotMatch(system, /トラム|セブン|アンナ/);
+    else assert.ok(system.endsWith(JSON.stringify({ トラム: tram, アンナ: anna, セブン: seven })));
+    const label = { text: '戻る', x: 0.8, y: 0.1, width: 0.1, height: 0.05 };
+    const next = await api.translateOcrScreenshot(Buffer.concat([png, Buffer.from([1])]), async () => [...scene, label]);
+    assert.deepEqual(next.map(line => line.text), ['>戻る', tram, '>' + words]);
+    assert.deepEqual(requests.at(-1).rows, [{ id: 0, text: '戻る' }]);
+    assert.doesNotMatch(requests.at(-1).body.messages[0].content, /トラム|セブン|アンナ/);
+    await api.translateTitles(['トラム']);
+    assert.doesNotMatch(requests.at(-1).body.messages[0].content, /トラム|セブン|アンナ/);
+  }
+  assert.equal(requests.length, 12);
+});
+
 test('OCR scene cache follows speaker and paragraph together across frame and wrap changes', async t => {
   const { client, requests } = await provider(t);
   const api = client();
@@ -565,7 +631,7 @@ test('OCR scene cache follows speaker and paragraph together across frame and wr
     { text: name, x: 0.04, y: 0.68, width: 0.13, height: 0.05, score: 0.98 },
   ]);
   const first = await translate('アンナ', ['「お帰り', 'なさい！」']);
-  assert.deepEqual(first.map(({ role, text }) => [role, text]), [['speaker', '>アンナ'], ['dialogue', '>「お帰りなさい！」']]);
+  assert.deepEqual(first.map(({ role, text }) => [role, text]), [['speaker', '安娜'], ['dialogue', '>「お帰りなさい！」']]);
   assert.equal(first[1].regions.length, 2);
   const wrapped = await translate('アンナ', ['「お帰りなさい！」']);
   assert.equal(wrapped[1].regions.length, 1);
@@ -573,14 +639,17 @@ test('OCR scene cache follows speaker and paragraph together across frame and wr
   await translate('王子', ['「お帰りなさい！」']);
   await translate('王子', ['「え？」']);
   assert.deepEqual(requests.map(request => request.rows), [
-    [{ id: 0, text: 'アンナ' }, { id: 1, text: '「お帰りなさい！」' }],
-    [{ id: 0, text: '王子' }, { id: 1, text: '「お帰りなさい！」' }],
-    [{ id: 0, text: '王子' }, { id: 1, text: '「え？」' }],
+    [{ id: 0, text: '「お帰りなさい！」' }],
+    [{ id: 0, text: '「お帰りなさい！」' }],
+    [{ id: 0, text: '「え？」' }],
   ]);
+  assert.match(requests[0].body.messages[0].content, /"アンナ":"安娜"/);
+  assert.match(requests[1].body.messages[0].content, /"王子":"王子"/);
+  assert.doesNotMatch(requests[1].body.messages[0].content, /アンナ/);
   for (const request of requests) assert.doesNotMatch(JSON.stringify(request.body), /image_url|base64|regions|score/);
 });
 
-test('OCR sends a split name once with its dialogue, ignoring isolated weak background strokes', async t => {
+test('OCR keeps unknown split names local, ignoring isolated weak background strokes', async t => {
   const { client, requests } = await provider(t);
   const api = client();
   const png = Buffer.from('89504e470d0a1a0a', 'hex');
@@ -592,7 +661,9 @@ test('OCR sends a split name once with its dialogue, ignoring isolated weak back
     { ...right, text: 'ノ', score: 0.74 }, decoration, dialogue, { ...left, text: 'セ', score: 0.97 },
   ]);
   assert.equal(requests.length, 1);
-  assert.deepEqual(requests[0].rows, [{ id: 0, text: 'セノ' }, { id: 1, text: dialogue.text }]);
+  assert.deepEqual(requests[0].rows, [{ id: 0, text: dialogue.text }]);
+  assert.doesNotMatch(JSON.stringify(requests[0].body), /セノ/);
+  assert.equal(lines[0].text, 'セノ');
   assert.deepEqual(lines.map(line => line.role), ['speaker', 'dialogue']);
   assert.deepEqual(lines[0].regions, [left, right]);
   assert.ok(Math.abs(lines[0].width * 1080 - 78) < 1e-6);
@@ -600,6 +671,7 @@ test('OCR sends a split name once with its dialogue, ignoring isolated weak back
     { ...left, text: 'セノ', width: 78 / 1080 }, dialogue,
   ]);
   assert.equal(next[0].regions.length, 1);
+  assert.equal(next[0].text, 'セノ');
   assert.equal(requests.length, 1);
 });
 
@@ -616,10 +688,11 @@ test('a question inside a wrapped quote stays with the same speaker and sentence
   const lines = await client().translateOcrScreenshot(Buffer.from('89504e470d0a1a0a', 'hex'), async () => boxes.reverse());
   assert.equal(requests.length, 1);
   assert.deepEqual(requests[0].rows, [
-    { id: 0, text: '戻る' }, { id: 1, text: 'セブン' },
-    { id: 2, text: '「……え？前に呪いの武器をアタシが売りさばいていた時の言葉？」' },
+    { id: 0, text: '戻る' },
+    { id: 1, text: '「……え？前に呪いの武器をアタシが売りさばいていた時の言葉？」' },
   ]);
   assert.deepEqual(lines.map(line => line.role), [undefined, 'speaker', 'dialogue']);
+  assert.equal(lines[1].text, '小七');
   assert.equal(lines[2].regions.length, 6);
 });
 
@@ -708,9 +781,9 @@ test('OCR reuses short replies only with the same speaker and keeps menu pairs i
   for (const words of [...exchanges, exchanges[0]]) {
     const lines = await api.translateOcrScreenshot(Buffer.concat([png, Buffer.from([++frame])]), async () => pair(...words));
     assert.deepEqual(lines.map(line => line.role), ['speaker', 'dialogue']);
-    assert.deepEqual(lines.map(line => line.text), words.map(text => '>' + text));
+    assert.deepEqual(lines.map(line => line.text), [words[0] === 'アンナ' ? '安娜' : '王子', '>' + words[1]]);
   }
-  assert.deepEqual(requests.map(request => request.rows), exchanges.map(words => words.map((text, id) => ({ id, text }))));
+  assert.deepEqual(requests.map(request => request.rows), exchanges.map(([, text]) => [{ id: 0, text }]));
 });
 
 test('OCR joins several unpunctuated rows to the final sentence and excludes nearby controls', () => {
