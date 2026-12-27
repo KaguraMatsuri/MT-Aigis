@@ -35,11 +35,11 @@
 - [优化] 调整缓存读取与游戏链接预连接流程, 缩短游戏启动和资源加载时间.
 - [功能] 监测出口 IP, 提供对不同域名的 Ping 检测功能.
 - [功能] 自动检测并提取官方公告.
-- [功能] 自动翻译游戏公告 / 可选择翻译游戏本身(需要配置支持多模态的LLM)
+- [功能] 自动翻译游戏公告 / 可选择翻译游戏本身
 
   <p align="center">
-    <img src="./.github/assets/notice-translation.png" width="48%" alt="自动翻译游戏公告" />
-    <img src="./.github/assets/game-translation.png" width="48%" alt="翻译游戏本身" />
+    <img src="./.github/assets/notice-translation-1.9.0.png" width="48%" alt="自动翻译游戏公告" />
+    <img src="./.github/assets/game-translation-1.9.0.png" width="48%" alt="翻译游戏本身" />
   </p>
 
 - [功能] 使用键盘快捷控制角色选栏.
@@ -99,11 +99,11 @@ xattr -dr com.apple.quarantine /Applications/MT-Aigis.app
 - [最佳化] 調整快取讀取與遊戲連結預先連線流程, 縮短遊戲啟動和資源載入時間.
 - [功能] 監測出口 IP, 提供不同網域的 Ping 檢測功能.
 - [功能] 自動偵測並擷取官方公告.
-- [功能] 自動翻譯遊戲公告 / 可選擇翻譯遊戲本身(需要設定支援多模態的LLM)
+- [功能] 自動翻譯遊戲公告 / 可選擇翻譯遊戲本身
 
   <p align="center">
-    <img src="./.github/assets/notice-translation.png" width="48%" alt="自動翻譯遊戲公告" />
-    <img src="./.github/assets/game-translation.png" width="48%" alt="翻譯遊戲本身" />
+    <img src="./.github/assets/notice-translation-1.9.0.png" width="48%" alt="自動翻譯遊戲公告" />
+    <img src="./.github/assets/game-translation-1.9.0.png" width="48%" alt="翻譯遊戲本身" />
   </p>
 
 - [功能] 使用鍵盤快捷控制角色選欄.
@@ -163,11 +163,11 @@ If you need anything, feel free to reach me through NGA, Tieba, or QQ (128396219
 - [Optimization] Optimizes cache reads and preconnects to game endpoints to shorten game startup and resource loading times.
 - [Feature] View the public IP address and test the connection to different domains.
 - [Feature] Automatically detect and retrieve official announcements.
-- [Feature] Automatically translate game announcements / Optionally translate in-game text (requires a multimodal LLM).
+- [Feature] Automatically translate game announcements / Optionally translate in-game text.
 
   <p align="center">
-    <img src="./.github/assets/notice-translation.png" width="48%" alt="Translated game announcement" />
-    <img src="./.github/assets/game-translation.png" width="48%" alt="In-game translation" />
+    <img src="./.github/assets/notice-translation-1.9.0.png" width="48%" alt="Translated game announcement" />
+    <img src="./.github/assets/game-translation-1.9.0.png" width="48%" alt="In-game translation" />
   </p>
 
 - [Feature] Use keyboard shortcuts to scroll the character selection bar.
