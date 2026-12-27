@@ -580,6 +580,94 @@ test('OCR scene cache follows speaker and paragraph together across frame and wr
   for (const request of requests) assert.doesNotMatch(JSON.stringify(request.body), /image_url|base64|regions|score/);
 });
 
+test('OCR sends a split name once with its dialogue, ignoring isolated weak background strokes', async t => {
+  const { client, requests } = await provider(t);
+  const api = client();
+  const png = Buffer.from('89504e470d0a1a0a', 'hex');
+  const left = { x: 48 / 1080, y: 734 / 1040, width: 34 / 1080, height: 32 / 1040 };
+  const right = { x: 104 / 1080, y: 734 / 1040, width: 22 / 1080, height: 30 / 1040 };
+  const dialogue = { text: '「お帰りなさい！」', x: 0.035, y: 0.75, width: 0.58, height: 0.038 };
+  const decoration = { text: '几几', x: 0.92, y: 0.23, width: 0.07, height: 0.066, score: 0.53 };
+  const lines = await api.translateOcrScreenshot(png, async () => [
+    { ...right, text: 'ノ', score: 0.74 }, decoration, dialogue, { ...left, text: 'セ', score: 0.97 },
+  ]);
+  assert.equal(requests.length, 1);
+  assert.deepEqual(requests[0].rows, [{ id: 0, text: 'セノ' }, { id: 1, text: dialogue.text }]);
+  assert.deepEqual(lines.map(line => line.role), ['speaker', 'dialogue']);
+  assert.deepEqual(lines[0].regions, [left, right]);
+  assert.ok(Math.abs(lines[0].width * 1080 - 78) < 1e-6);
+  const next = await api.translateOcrScreenshot(Buffer.concat([png, Buffer.from([1])]), async () => [
+    { ...left, text: 'セノ', width: 78 / 1080 }, dialogue,
+  ]);
+  assert.equal(next[0].regions.length, 1);
+  assert.equal(requests.length, 1);
+});
+
+test('a question inside a wrapped quote stays with the same speaker and sentence', async t => {
+  const { client, requests } = await provider(t);
+  const box = (text, x, y, width) => ({ text, x, y, width, height: 0.044 });
+  const boxes = [
+    box('セブン', 0.04, 0.72, 0.08),
+    box('「……', 0.055, 0.77, 0.063), box('え？', 0.12, 0.77, 0.05),
+    box('前に', 0.205, 0.77, 0.05), box('呪いの武器を', 0.26, 0.77, 0.164),
+    box('アタシが売りさばいていた時の言葉', 0.04, 0.81, 0.439),
+    box('？」', 0.48, 0.81, 0.05), box('戻る', 0.55, 0.81, 0.06),
+  ];
+  const lines = await client().translateOcrScreenshot(Buffer.from('89504e470d0a1a0a', 'hex'), async () => boxes.reverse());
+  assert.equal(requests.length, 1);
+  assert.deepEqual(requests[0].rows, [
+    { id: 0, text: '戻る' }, { id: 1, text: 'セブン' },
+    { id: 2, text: '「……え？前に呪いの武器をアタシが売りさばいていた時の言葉？」' },
+  ]);
+  assert.deepEqual(lines.map(line => line.role), [undefined, 'speaker', 'dialogue']);
+  assert.equal(lines[2].regions.length, 6);
+});
+
+test('quotes keep short wrapped continuations but stop at the next utterance', () => {
+  const { groupOcrDialogue } = require('../lib/ocr-dialogue');
+  const rows = ['「……え？', '前に', '言ったこと？」', '「うん。」'].map((text, i) =>
+    ({ text, x: 0.05, y: 0.69 + i * 0.05, width: 0.25, height: 0.045 }));
+  assert.deepEqual(groupOcrDialogue(rows).map(line => line.text), ['「……え？前に言ったこと？」', '「うん。」']);
+  const noun = { ...rows[1], text: '武器' };
+  const ending = { ...rows[2], text: 'のこと？」' };
+  assert.deepEqual(groupOcrDialogue([ending, noun, rows[0]]).map(line => line.text), ['「……え？武器のこと？」']);
+  const button = { ...rows[1], text: '戻る' };
+  assert.deepEqual(groupOcrDialogue([rows[0], button])[0], button);
+  assert.deepEqual(groupOcrDialogue([{ ...rows[0], text: '……' }]), []);
+});
+
+test('OCR preserves short labels and only suppresses isolated, weak repeats above a story', () => {
+  const { groupOcrDialogue } = require('../lib/ocr-dialogue');
+  const body = { text: '「お帰りなさい！」', x: 0.04, y: 0.78, width: 0.56, height: 0.05 };
+  const label = { text: '木木', x: 0.9, y: 0.26, width: 0.07, height: 0.067 };
+  const weak = { ...label, score: 0.57 };
+  assert.deepEqual(groupOcrDialogue([weak]), [label]);
+  assert.deepEqual(groupOcrDialogue([weak, body]).map(b => b.text), [body.text]);
+  for (const box of [label, { ...label, score: 0.95 }, { ...weak, y: 0.73 },
+    ...['火', '戻る', 'はい', '決定', '次へ', 'いいえ'].map(text => ({ ...weak, text }))]) {
+    assert.equal(groupOcrDialogue([box, body])[0].text, box.text);
+  }
+  for (const peer of [{ x: 0.8, y: 0.26 }, { x: 0.9, y: 0.36 }]) {
+    const button = { ...label, ...peer, text: '戻る' };
+    assert.deepEqual(groupOcrDialogue([weak, body, button]).slice(0, 2), [label, button]);
+  }
+});
+
+test('a fragmented name stays together above a short answer without merging separate menu choices', () => {
+  const { groupOcrDialogue } = require('../lib/ocr-dialogue');
+  const first = { text: 'ア', x: 0.04, y: 0.71, width: 0.034, height: 0.04 };
+  const second = { ...first, x: 0.08, y: 0.712, width: 0.06, text: 'ンナ' };
+  const reply = { text: 'はい', x: 0.04, y: 0.76, width: 0.06, height: 0.04 };
+  for (const order of [[first, second, reply], [second, reply, first], [reply, second, first]]) {
+    const result = groupOcrDialogue(order);
+    assert.deepEqual(result.map(b => [b.role, b.text]), [['speaker', 'アンナ'], ['dialogue', 'はい']]);
+  }
+  const options = [{ ...first, text: 'はい' }, { ...second, text: 'いいえ' }];
+  const sentence = { ...reply, text: '「続けますか？」', width: 0.5 };
+  assert.deepEqual(groupOcrDialogue([...options, sentence]).slice(0, 2), options);
+  assert.deepEqual(groupOcrDialogue([first, second]), [first, second]);
+});
+
 test('OCR preserves menu columns and strong single characters, independent of detection order', () => {
   const { groupOcrDialogue } = require('../lib/ocr-dialogue');
   const menu = [0.55, 0.62].flatMap(y => [

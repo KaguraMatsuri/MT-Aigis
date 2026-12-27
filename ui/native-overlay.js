@@ -9,23 +9,28 @@
   var currentUrl = '';
   var currentKind = '';
   var capturedGame = null;
+  var refitDialogue = null;
   if (!api || !dialog) return;
 
   function fitTranslation() {
-    var rect = translationBounds(capturedGame, { width: window.innerWidth, height: window.innerHeight });
-    var style = document.getElementById('translation-frame').style;
-    style.inset = 'auto';
-    style.left = rect.x + 'px';
-    style.top = rect.y + 'px';
-    style.width = rect.width + 'px';
-    style.height = rect.height + 'px';
+    if (capturedGame) {
+      var rect = translationBounds(capturedGame, { width: window.innerWidth, height: window.innerHeight });
+      var style = document.getElementById('translation-frame').style;
+      style.inset = 'auto';
+      style.left = rect.x + 'px';
+      style.top = rect.y + 'px';
+      style.width = rect.width + 'px';
+      style.height = rect.height + 'px';
+    }
+    if (refitDialogue) refitDialogue();
   }
 
   function clearTranslation() {
-    if (capturedGame) {
+    if (capturedGame || refitDialogue) {
       window.removeEventListener('resize', fitTranslation);
       document.getElementById('translation-frame').removeAttribute('style');
       capturedGame = null;
+      refitDialogue = null;
     }
     var image = document.getElementById('translation-image');
     image.onload = image.onerror = null;
@@ -69,6 +74,7 @@
       var merged = {
         text: block.text + '\n' + lower.text,
         lastRow: lower,
+        regions: (block.regions || [block]).concat(lower),
         x: left, y: block.y,
         width: Math.max(block.x + block.width, lower.x + lower.width) - left,
         height: lower.y + lower.height - block.y,
@@ -94,6 +100,9 @@
     // columns, so its nearest neighbour need not be the previous row.
     for (var i = 0; i < rows.length; i++) {
       var row = rows[i];
+      // Collision handling only moves the translation. Repair the source
+      // pixels where the original text actually appeared.
+      row.originalY = row.y;
       var above = 0;
       for (var j = 0; j < i; j++) {
         var previous = rows[j];
@@ -103,8 +112,8 @@
       }
       row.required = above + row.height;
     }
-    // Push overflow back up. Only when the boxes alone exceed the entire
-    // column do they share its height and use the existing scroll behaviour.
+    // Push overflow back up. Boxes share the available height only if
+    // their column is taller than the image.
     for (var k = rows.length - 1; k >= 0; k--) {
       var current = rows[k];
       var bottom = 1;
@@ -128,11 +137,12 @@
         [line.x, line.y, line.width, line.height].every(Number.isFinite) &&
         line.x >= 0 && line.y >= 0 && line.x < 1 && line.y < 1 && line.width > 0 && line.height > 0;
     });
-    var story = [];
+    var overlays = [];
     // Local paragraphs already have their full bounds. Moving any of these
     // blocks would uncover the original ink or move a menu over the dialogue.
     var anchored = visible.some(function (line) { return line.regions?.length; });
-    for (var line of anchored ? visible : arrangeRows(visible, state.aspect)) {
+    var placed = anchored ? visible : arrangeRows(visible, state.aspect);
+    for (var line of placed) {
       var block = document.createElement('div');
       block.textContent = line.text;
       var width = line.width;
@@ -142,19 +152,14 @@
       block.style.width = (width * 100) + '%';
       block.style.minHeight = ((line.minHeight ?? height) * 100) + '%';
       block.style.maxHeight = ((line.maxHeight ?? height) * 100) + '%';
-      if (line.regions?.length) {
-        block.style.visibility = 'hidden';
-        story.push({ block, line });
-      }
-      // Size to the available area in image-relative units. Very long translations
-      // can scroll within their box instead of covering neighbouring controls.
+      if (line.regions?.length) block.style.visibility = 'hidden';
+      overlays.push({ block, line });
+      // Initial sizing also covers unavailable canvas readback.
       var rows = line.text.split('\n').length;
       // Two Latin characters take roughly the width of one CJK character.
       var units = line.text.replace(/[\x20-\x7e]{2}/g, 'x').length;
       var size = 0.8 * Math.min(height / (rows * state.aspect), Math.sqrt(width * height / (units * state.aspect)));
-      // Anchored menus cannot grow down into the next row. Allow for their
-      // existing horizontal padding when fitting a short label.
-      if (anchored && !line.regions && rows === 1) size = Math.min(size, width / (units + 0.6));
+      if (anchored && !line.regions && rows === 1) size = Math.min(size, width / units);
       block.style.setProperty('--text-size', (size * 100) + 'cqw');
       fragment.appendChild(block);
     }
@@ -167,14 +172,14 @@
     }
     lines.replaceChildren(fragment);
     var image = document.getElementById('translation-image');
-    if (story.length) {
-      image.onload = image.onerror = function () {
-        if (!image.complete) return;
-        image.onload = image.onerror = null;
-        if (image.naturalWidth) paintDialogue(image, story);
-        else for (var item of story) item.block.style.visibility = '';
-      };
-    }
+    image.onload = image.onerror = function () {
+      if (!image.complete) return;
+      image.onload = image.onerror = null;
+      if (image.naturalWidth) {
+        refitDialogue = paintDialogue(image, overlays, placed, state.geometry);
+        if (!capturedGame) window.addEventListener('resize', fitTranslation);
+      } else for (var item of overlays) item.block.style.visibility = '';
+    };
     image.src = state.image;
     dialog.setAttribute('aria-describedby', 'translation-lines');
     return true;

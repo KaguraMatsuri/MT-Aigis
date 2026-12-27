@@ -264,7 +264,191 @@ impl<'a> Frame<'a> {
                 height: end_y - y,
             });
         }
-        Some(join_lines(boxes))
+        let mut lines = join_lines(boxes);
+        self.refine_dialogue(&mut lines);
+        Some(lines)
+    }
+
+    // A single detector component can bridge two closely spaced baselines.
+    // Reuse the source pixels around the widest lower-left text candidate;
+    // never send a second frame through the detector.
+    fn refine_dialogue(&self, lines: &mut Vec<Region>) {
+        let Some(&anchor) = lines
+            .iter()
+            .filter(|r| {
+                r.left * 6 < self.width
+                    && r.top + r.height / 2 >= self.height / 2
+                    && r.width * 4 >= self.width
+                    && r.width >= 5 * r.height
+            })
+            .max_by_key(|r| r.width)
+        else {
+            return;
+        };
+        let margin = anchor.height.min(self.width / 20);
+        let left = anchor.left.saturating_sub(3 * margin);
+        // A neighbouring fragment on the same baseline may hold the end
+        // of the sentence. Keep its final punctuation inside the scan.
+        let end = anchor.left + anchor.width;
+        let right = lines
+            .iter()
+            .filter(|r| {
+                r.left.abs_diff(end) <= margin
+                    && (r.top + r.height / 2).abs_diff(anchor.top + anchor.height / 2) <= margin / 2
+            })
+            .map(|r| r.left + r.width)
+            .fold(end, usize::max);
+        let right = (right + margin).min(self.width);
+        let top = anchor.top.saturating_sub(3 * margin);
+        let bottom = (anchor.top + anchor.height + 2 * margin).min(self.height);
+        let bands = self.bright_bands(left, right, top, bottom);
+        self.replace_dialogue(lines, anchor, &bands, left, right);
+    }
+
+    fn bright_bands(&self, left: usize, right: usize, top: usize, bottom: usize) -> Vec<Region> {
+        let mut bands = Vec::<Region>::new();
+        for y in top..bottom {
+            let start = (y * self.width + left) * self.channels;
+            let pixels = &self.pixels[start..start + (right - left) * self.channels];
+            let (mut first, mut end, mut dark) = (right, left, 0);
+            for (i, p) in pixels.chunks_exact(self.channels).enumerate() {
+                if self.channels == 4 && p[3] < 192 {
+                    continue;
+                }
+                if p[0].max(p[1]).max(p[2]) < 128 {
+                    dark += 1;
+                }
+                if p[0].min(p[1]).min(p[2]) >= 160 {
+                    first = first.min(left + i);
+                    end = left + i + 1;
+                }
+            }
+            if first >= end || dark * 2 < right - left {
+                continue;
+            }
+            if let Some(row) = bands.last_mut().filter(|r| r.top + r.height == y) {
+                let stop = end.max(row.left + row.width);
+                row.left = row.left.min(first);
+                row.width = stop - row.left;
+                row.height += 1;
+            } else {
+                bands.push(Region {
+                    left: first,
+                    top: y,
+                    width: end - first,
+                    height: 1,
+                });
+            }
+        }
+        bands
+    }
+
+    // Reject bands spanning separate columns, e.g. a name and a side button.
+    fn has_column_gap(&self, row: Region) -> bool {
+        let mut gap = 0;
+        for x in row.left..row.left + row.width {
+            let ink = (row.top..row.top + row.height).any(|y| {
+                let i = (y * self.width + x) * self.channels;
+                let p = &self.pixels[i..i + self.channels];
+                (self.channels == 3 || p[3] >= 192) && p[0].min(p[1]).min(p[2]) >= 160
+            });
+            gap = if ink { 0 } else { gap + 1 };
+            if gap > 2 * row.height {
+                return true;
+            }
+        }
+        false
+    }
+
+    fn replace_dialogue(
+        &self,
+        lines: &mut Vec<Region>,
+        anchor: Region,
+        bands: &[Region],
+        left: usize,
+        right: usize,
+    ) {
+        // A real stack has several aligned, similarly sized rows with a dark
+        // gap. Avoid breaking a single large heading into individual strokes.
+        let Some(i) = bands
+            .iter()
+            .enumerate()
+            .filter(|(_, r)| {
+                r.width * 2 >= anchor.width
+                    && r.top < anchor.top + anchor.height
+                    && r.top + r.height > anchor.top
+            })
+            .max_by_key(|(_, r)| r.width)
+            .map(|(i, _)| i)
+        else {
+            return;
+        };
+        let covers = |r: &Region, row: &Region| {
+            let mid = row.top + row.height / 2;
+            r.top <= mid
+                && mid < r.top + r.height
+                && r.left < row.left + row.width
+                && row.left < r.left + r.width
+        };
+        let supported = |row: &Region| {
+            row.left > left
+                && row.left + row.width < right
+                && lines.iter().any(|r| covers(r, row))
+                && !self.has_column_gap(*row)
+        };
+        if !supported(&bands[i]) {
+            return;
+        }
+        let follows = |a: Region, b: Region| {
+            let h = a.height.min(b.height);
+            h >= 6
+                && a.height.max(b.height) * 2 <= 3 * h
+                && a.left.abs_diff(b.left) <= h
+                && b.top - (a.top + a.height) <= h / 2
+                && a.width >= h
+                && b.width >= h
+        };
+        let (mut first, mut last) = (i, i);
+        while first > 0 && follows(bands[first - 1], bands[first]) && supported(&bands[first - 1]) {
+            first -= 1;
+        }
+        while last + 1 < bands.len()
+            && follows(bands[last], bands[last + 1])
+            && supported(&bands[last + 1])
+        {
+            last += 1;
+        }
+        if first == last {
+            return;
+        }
+        let rows = &bands[first..=last];
+        let inside = |r: &Region| {
+            let mid = r.top + r.height / 2;
+            mid >= bands[first].top
+                && mid < bands[last].top + bands[last].height
+                && r.left >= left
+                && r.left + r.width <= right
+                && rows.iter().any(|row| covers(r, row))
+        };
+        if !inside(&anchor)
+            || lines.len() - lines.iter().filter(|r| inside(r)).count() + rows.len() > MAX_BOXES
+        {
+            return;
+        }
+        lines.retain(|r| !inside(r));
+        for r in rows {
+            let dx = r.height / 3;
+            let dy = r.height / 8;
+            let x = r.left.saturating_sub(dx);
+            let y = r.top.saturating_sub(dy);
+            lines.push(Region {
+                left: x,
+                top: y,
+                width: (r.left + r.width + dx).min(self.width) - x,
+                height: (r.top + r.height + dy).min(self.height) - y,
+            });
+        }
+        lines.sort_unstable_by_key(|r| (r.top, r.left));
     }
 }
 

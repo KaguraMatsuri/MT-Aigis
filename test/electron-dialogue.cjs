@@ -37,12 +37,113 @@ function fixture(light) {
     boxes.push({ text, x: (x - 3) / 960, y: (y - 23) / 640,
       width: (Math.ceil(ctx.measureText(text).width) + 6) / 960, height: 31 / 640 });
   }
-  line('アンナ', 34, 503, light ? '#792311' : '#ffda85');
+  if (light) {
+    line('ア', 34, 503, '#792311');
+    line('ンナ', 60, 503, '#792311');
+    boxes.push({ text: '几几', x: 0.92, y: 0.23, width: 0.07, height: 0.066, score: 0.53 });
+  } else line('アンナ', 34, 503, '#ffda85');
   line('ご機嫌な鼻歌が聞こえてくる！', 34, 538);
   line('その先を追うと', 378, 538);
   line('猫が飛び跳ねながら歩いていた。', 48, 566);
   line('交換所', 822, 534);
   return { image: image.toDataURL(), boxes };
+}
+
+// The narrow game window can fit two lines, yet a single pixel of extra
+// leading used to trigger a scrollbar that stole another 11px of width.
+async function verifyStoryFit(win, run) {
+  const image = await run(`(() => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 1080;
+    canvas.height = 1040;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#130e0c';
+    ctx.fillRect(0, 0, 1080, 1040);
+    ctx.font = '27px sans-serif';
+    ctx.fillStyle = 'white';
+    ctx.fillText('猫が飛び跳ねながら歩いていた。', 25, 779);
+    ctx.fillText('その先を追うと', 25, 809);
+    return canvas.toDataURL();
+  })()`);
+  const geometry = { width: 540, height: 520, game: { width: 960, height: 640 }, zoom: 1,
+    frame: { x: 0, y: 80, width: 540, height: 360 } };
+  const row = (y, w) => ({ x: 24 / 1080, y: y / 1040, width: w / 1080, height: 32 / 1040 });
+  const body = { ...row(753, 524), height: 62 / 1040, role: 'dialogue', regions: [row(753, 524), row(783, 280)] };
+  const text = '但考虑到她以往的种种经历，怀疑她也是没有办法的事。';
+  const measure = () => run(`new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => {
+    const el = document.querySelector('[data-role=dialogue]');
+    const rect = node => {
+      const b = node.getBoundingClientRect();
+      return [b.x, b.y, b.width, b.height].map(n => Math.round(n * 2) / 2);
+    };
+    const style = getComputedStyle(el);
+    resolve({ words: el.textContent, text: rect(el), patch: rect(document.querySelector('#translation-lines > img')),
+      font: parseFloat(style.fontSize), overflow: style.overflow, dx: el.scrollWidth - el.clientWidth,
+      dy: el.scrollHeight - el.clientHeight });
+  })))`);
+  function check(result, words) {
+    assert.equal(result.words, words);
+    assert.ok(result.dx <= 0 && result.dy <= 0 && result.font > 0, JSON.stringify(result));
+    assert.ok(!['auto', 'scroll'].includes(result.overflow));
+    assert.deepEqual(result.text.slice(0, 2), result.patch.slice(0, 2));
+  }
+  let original;
+  for (const [words, blocked] of [[text, false], [text.repeat(2).slice(0, 41), false], [text.repeat(3), true]]) {
+    win.setContentSize(540, 520);
+    const lines = [{ ...body, text: words }];
+    if (blocked) {
+      lines.push({ ...row(753, 100), x: body.x + body.width, text: '交換所' },
+        { ...row(815, 100), y: body.y + body.height, text: '神殿' });
+    }
+    win.webContents.send('native-overlay:state', { kind: 'game-translation', image, lines, geometry, aspect: 540 / 520, language: 'zh' });
+    await run(`new Promise((resolve, reject) => {
+      const timeout = setTimeout(() => reject(new Error('missing story text')), 4000);
+      function check() {
+        if (!document.querySelector('[data-role=dialogue]')) return requestAnimationFrame(check);
+        clearTimeout(timeout);
+        resolve(true);
+      }
+      check();
+    })`);
+    const result = await measure();
+    check(result, words);
+    assert.deepEqual(result.patch, [12, 376.5, 262, 31]);
+    if (!original) {
+      original = result;
+      assert.deepEqual(result.text, result.patch);
+      assert.ok(result.font >= 13, JSON.stringify(result));
+    } else if (blocked) {
+      assert.deepEqual(result.text, result.patch);
+      assert.ok(result.font < original.font);
+    } else {
+      assert.ok(result.text[2] <= 262 + original.font + 0.25 && result.text[3] <= 31 + 15);
+      assert.ok(result.text[2] > 262 || result.text[3] > 31);
+      assert.equal(result.font, original.font);
+    }
+    for (const width of [675, 960, 540]) {
+      win.setContentSize(width, Math.round(width * 520 / 540));
+      check(await measure(), words);
+    }
+    win.webContents.send('native-overlay:state', null);
+    await run('new Promise(resolve => requestAnimationFrame(() => resolve(true)))');
+  }
+  // An image provider returns plain boxes. Their collision adjustment must
+  // not move the source patches away from the ink.
+  const labels = [{ ...row(753, 524), text: '交换所' }, { ...row(783, 280), text: '神殿' }];
+  win.webContents.send('native-overlay:state', { kind: 'game-translation', image, lines: labels,
+    geometry, aspect: 540 / 520, language: 'zh' });
+  await run(`new Promise((resolve, reject) => {
+    const timeout = setTimeout(() => reject(new Error('missing menu patches')), 4000);
+    function check() {
+      if (document.querySelectorAll('#translation-lines > img').length !== 2) return requestAnimationFrame(check);
+      clearTimeout(timeout);
+      resolve(true);
+    }
+    check();
+  })`);
+  const positions = await run(`['img', 'div'].map(tag => Array.from(document.querySelectorAll('#translation-lines > ' + tag),
+    el => el.getBoundingClientRect().top).sort((a, b) => a - b))`);
+  assert.deepEqual(positions, [[376.5, 391.5], [376.5, 392.5]]);
 }
 
 async function verify() {
@@ -85,6 +186,8 @@ async function verify() {
     const { image, boxes } = await run(`(${fixture})(${light})`);
     const lines = groupOcrDialogue(boxes);
     assert.deepEqual(lines.map(l => l.role), [undefined, 'speaker', 'dialogue']);
+    assert.equal(lines[1].text, 'アンナ');
+    assert.equal(lines[1].regions.length, light ? 2 : 1);
     assert.equal(lines[2].regions.length, 3);
     lines[0].text = '交换所';
     lines[1].text = '安娜';
@@ -96,7 +199,7 @@ async function verify() {
     await run(`new Promise((resolve, reject) => {
       const timeout = setTimeout(() => reject(new Error('dialogue did not paint')), 4000);
       function check() {
-        if (document.querySelectorAll('#translation-lines > img').length !== 2) return requestAnimationFrame(check);
+        if (document.querySelectorAll('#translation-lines > img').length !== 3) return requestAnimationFrame(check);
         clearTimeout(timeout);
         document.fonts.ready.then(() => resolve(true));
       }
@@ -116,7 +219,6 @@ async function verify() {
         assert.equal(item.text, lines[i].text);
         assert.ok(Math.abs(item.x - lines[i].x) < 0.001 && Math.abs(item.y - lines[i].y) < 0.001);
         assert.ok(item.overflow <= 1, JSON.stringify(stats));
-        if (i === 0) continue;
         assert.equal(item.bg, 'rgba(0, 0, 0, 0)');
         assert.ok(item.size > width * 0.01 && item.size < width * 0.03);
       }
@@ -125,7 +227,7 @@ async function verify() {
       assert.equal(stats[2].color, light ? 'rgb(36, 24, 19)' : 'rgb(255, 255, 255)');
       // A composited layer can disappear on resize while DOM bounds stay
       // correct. Hide translated glyphs and check for original ink on screen.
-      await run("document.querySelectorAll('[data-role]').forEach(el => el.style.visibility = 'hidden')");
+      await run("document.querySelectorAll('#translation-lines > div').forEach(el => el.style.visibility = 'hidden')");
       const clean = await capture(width);
       const pixels = clean.toBitmap();
       const translated = shot.toBitmap();
@@ -134,14 +236,14 @@ async function verify() {
       let translatedPixels = 0;
       for (let y = 0; y < h; y++) {
         const background = pixels[y * w * 4 + 1];
-        for (let x = 0; x < w * 0.65; x++) {
+        for (let x = 0; x < w; x++) {
           const index = (y * w + x) * 4 + 1;
           if (Math.abs(translated[index] - background) >= 45) translatedPixels++;
           assert.ok(Math.abs(pixels[index] - background) < 45, [width, x, y].join(','));
         }
       }
       assert.ok(translatedPixels > w, 'missing translated glyphs at ' + w);
-      await run("document.querySelectorAll('[data-role]').forEach(el => el.style.visibility = '')");
+      await run("document.querySelectorAll('#translation-lines > div').forEach(el => el.style.visibility = '')");
     }
     for (const [w, h, x, y, width, height] of [[1000, 500, 125, 0, 750, 500], [600, 580, 0, 90, 600, 400]]) {
       win.setContentSize(w, h);
@@ -163,6 +265,7 @@ async function verify() {
     assert.ok(await run("!document.querySelector('#translation-lines > *') && !document.querySelector('#translation-image').hasAttribute('src')"));
     assert.equal(await run("document.querySelector('#translation-frame').style.width"), '');
   }
+  await verifyStoryFit(win, run);
   win.destroy();
 }
 

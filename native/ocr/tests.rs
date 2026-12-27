@@ -105,6 +105,74 @@ fn joins_nearby_fragments_but_preserves_dialogue_lines_and_buttons() {
 }
 
 #[test]
+fn bright_dialogue_on_dark_panels_recovers_cropped_names_and_fused_lines() {
+    let region = |left, top, width, height| Region {
+        left,
+        top,
+        width,
+        height,
+    };
+    let name = region(30, 280, 36, 16);
+    let fused = region(12, 298, 385, 53);
+    let fragment = region(120, 302, 150, 18);
+    let button = region(334, 283, 36, 16);
+    let mut pixels = vec![0; 600 * 400 * 4];
+    let draw = |buf: &mut [u8], row: Region| {
+        for y in row.top..row.top + row.height {
+            for x in (row.left..row.left + row.width).step_by(4) {
+                let start = (600 * y + x) * 4;
+                buf[start..start + 4].fill(255);
+            }
+        }
+    };
+    pixels.iter_mut().skip(3).step_by(4).for_each(|a| *a = 255);
+    let refine = |buf: &[u8], mut lines: Vec<Region>| {
+        Frame::new(buf, 600, 400, 4)
+            .unwrap()
+            .refine_dialogue(&mut lines);
+        lines
+            .into_iter()
+            .map(|r| (r.left, r.top, r.width, r.height))
+            .collect::<Vec<_>>()
+    };
+    draw(&mut pixels, region(30, 280, 60, 16));
+    draw(&mut pixels, region(40, 302, 280, 16));
+    draw(&mut pixels, region(30, 322, 350, 16));
+    let lines = refine(&pixels, vec![fused, fragment, name, button]);
+    assert_eq!(
+        lines,
+        [
+            (25, 278, 67, 20),
+            (334, 283, 36, 16),
+            (35, 300, 287, 20),
+            (25, 320, 359, 20)
+        ]
+    );
+    // Without a name detection the decoration above the dialogue isn't text.
+    assert_eq!(refine(&pixels, vec![fused]).len(), 2);
+    // A split last line reaches past the longest detector box.
+    let split = refine(
+        &pixels,
+        vec![
+            name,
+            region(38, 300, 280, 20),
+            region(25, 320, 290, 20),
+            region(314, 320, 72, 20),
+        ],
+    );
+    assert_eq!(split.len(), 3);
+    assert_eq!(split[2], (25, 320, 359, 20));
+    let mut capped = vec![region(480, 250, 30, 14); MAX_BOXES - 1];
+    capped.push(fused);
+    assert_eq!(refine(&pixels, capped).len(), MAX_BOXES);
+    // A bright, separate control beside the name must never enter its crop.
+    draw(&mut pixels, button);
+    assert!(refine(&pixels, vec![name, fused, button]).contains(&(334, 283, 36, 16)));
+    pixels.iter_mut().skip(3).step_by(4).for_each(|a| *a = 0);
+    assert_eq!(refine(&pixels, vec![name, fused]).len(), 2);
+}
+
+#[test]
 fn rejects_noisy_screens_above_the_overlay_limit() {
     let pixels = vec![0; 128 * 128 * 3];
     let f = Frame::new(&pixels, 128, 128, 3).unwrap();

@@ -47,26 +47,15 @@
   position: absolute;
   display: grid;
   align-content: safe center;
-  padding-inline: 0.25em;
-  overflow: auto;
-  scrollbar-width: thin;
-  border-radius: 0.25em;
-  background: var(--surface);
+  overflow: visible;
+  background: transparent;
   color: var(--text);
-  font-size: clamp(11px, min(2.2cqw, var(--text-size)), 24px);
-  line-height: 1.2;
+  font-size: var(--text-size);
+  line-height: var(--row-height, 1.2);
   overflow-wrap: anywhere;
   white-space: pre-line;
   user-select: text;
   -webkit-user-select: text;
-}
-
-#translation-lines > div[data-role] {
-  padding: 0;
-  background: transparent;
-  border-radius: 0;
-  font-size: var(--text-size);
-  line-height: var(--row-height);
   text-wrap: balance;
 }
 
