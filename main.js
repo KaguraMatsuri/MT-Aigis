@@ -1103,6 +1103,11 @@ async function downloadUpdatePackage({ version, asset }) {
     }
   }
 
+  const networkErrors = new Set([
+    'ECONNRESET', 'ECONNREFUSED', 'ETIMEDOUT', 'EAI_AGAIN', 'ENOTFOUND', 'EHOSTUNREACH',
+    'EHOSTDOWN', 'ENETDOWN', 'ENETRESET', 'ENETUNREACH', 'EPIPE', 'UND_ERR_SOCKET',
+    'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_BODY_TIMEOUT', 'UND_ERR_HEADERS_TIMEOUT',
+  ]);
   async function transfer() {
     const controller = new AbortController();
     let timeout = setTimeout(() => controller.abort(), 8000);
@@ -1149,6 +1154,10 @@ async function downloadUpdatePackage({ version, asset }) {
         stream,
         { signal: controller.signal }
       );
+      // A close-delimited response can end early without a stream error.
+      if (received < asset.size && !response.headers.get('content-length')) {
+        throw Object.assign(new Error('update size mismatch'), { retryable: true });
+      }
     } catch (error) {
       controller.abort();
       clearTimeout(timeout);
@@ -1173,8 +1182,7 @@ async function downloadUpdatePackage({ version, asset }) {
         break;
       } catch (error) {
         const code = error.cause?.code || error.code;
-        if (!error.retryable && error.name !== 'AbortError' &&
-            !/^(ECONNRESET|ECONNREFUSED|ETIMEDOUT|EAI_AGAIN|ENOTFOUND|ENETUNREACH|UND_ERR_SOCKET|UND_ERR_CONNECT_TIMEOUT)$/.test(code)) throw error;
+        if (!error.retryable && error.name !== 'AbortError' && !networkErrors.has(code)) throw error;
         const partial = fs.lstatSync(tempPath, { throwIfNoEntry: false });
         received = partial?.size || 0;
         if (partial && !received) fs.unlinkSync(tempPath);

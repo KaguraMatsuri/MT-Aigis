@@ -507,3 +507,40 @@ test('resumes only matching unexpired partials and validates the response range'
     if (scenario === 'active') assert.deepEqual(fs.readFileSync(file), data.subarray(0, 5));
   }
 });
+
+test('keeps the partial file when a dropped connection is followed by an unreachable host', async () => {
+  const data = Buffer.from('verified package');
+  const offsets = [];
+  const h = harness({ totalBytes: data.length, async fetchBinary(_, signal, offset) {
+    offsets.push(offset);
+    if (offsets.length === 1) return new Response(new ReadableStream({
+      start(controller) {
+        controller.enqueue(data.subarray(0, 5));
+        setTimeout(() => controller.error(Object.assign(new Error(), { code: 'ECONNRESET' })), 50);
+      },
+    }));
+    throw new TypeError('fetch failed', { cause: Object.assign(new Error(), { code: 'EHOSTUNREACH' }) });
+  } });
+  const manifest = h.manifest(crypto.createHash('sha512').update(data).digest('base64'));
+  await assert.rejects(h.context.downloadUpdateDmg(manifest), /fetch failed/);
+  assert.deepEqual(offsets, [0, 5, 5, 5]);
+  assert.equal(h.removed.length, 0);
+  const next = harness({ downloads: h.downloads, totalBytes: data.length, async fetchBinary(_, signal, offset) {
+    assert.equal(offset, 5);
+    return new Response(data.subarray(offset), { status: 206, headers: { 'content-range': 'bytes 5-15/16' } });
+  } });
+  assert.deepEqual(fs.readFileSync(await next.context.downloadUpdateDmg(manifest)), data);
+});
+
+test('resumes a truncated response without Content-Length at the actual byte offset', async () => {
+  const data = Buffer.from('verified package');
+  const offsets = [];
+  const h = harness({ totalBytes: data.length, async fetchBinary(_, signal, offset) {
+    offsets.push(offset);
+    if (!offset) return new Response(data.subarray(0, 6));
+    return new Response(data.subarray(offset), { status: 206, headers: { 'content-range': 'bytes 6-15/16' } });
+  } });
+  const file = await h.context.downloadUpdateDmg(h.manifest(crypto.createHash('sha512').update(data).digest('base64')));
+  assert.deepEqual(offsets, [0, 6]);
+  assert.deepEqual(fs.readFileSync(file), data);
+});
