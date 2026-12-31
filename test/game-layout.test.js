@@ -5,7 +5,7 @@ const test = require('node:test');
 const vm = require('node:vm');
 
 const root = path.join(__dirname, '..');
-const main = fs.readFileSync(path.join(root, 'main.js'), 'utf8');
+const main = fs.readFileSync(path.join(root, 'main.js'), 'utf8').replace(/\r\n/g, '\n');
 const focus = fs.readFileSync(path.join(root, 'resources', 'game-focus.js'), 'utf8');
 const sidebar = fs.readFileSync(path.join(root, 'ui', 'sidebar.js'), 'utf8');
 

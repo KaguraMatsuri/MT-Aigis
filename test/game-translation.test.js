@@ -801,3 +801,114 @@ test('OCR joins several unpunctuated rows to the final sentence and excludes nea
     assert.deepEqual(dialogue.regions, paragraph.map(({ text, ...region }) => region));
   }
 });
+
+test('continuous dialogue uses only ten displayed turns and never sends them to menus, notices or single shots', async t => {
+  const { createContinuousTranslation } = require('../lib/continuous-translation');
+  const { client, requests } = await provider(t);
+  const api = client();
+  const png = Buffer.from('89504e470d0a1a0a', 'hex');
+  const label = { text: '戻る', x: 0.8, y: 0.1, width: 0.1, height: 0.05 };
+  const scene = n => [
+    { text: 'トラム', x: 0.04, y: 0.72, width: 0.13, height: 0.05 },
+    { text: '「お帰りなさい！' + n + '」', x: 0.04, y: 0.78, width: 0.55, height: 0.05 },
+  ];
+  let boxes, displayed = true, scans = 0;
+  const session = createContinuousTranslation({
+    notify() {}, cancel() {},
+    async translate(ticket) {
+      const image = Buffer.concat([png, Buffer.from(JSON.stringify(boxes))]);
+      const result = await api.translateOcrScreenshot(image, async () => { scans++; return boxes; }, undefined, ticket);
+      return { ok: !!result && displayed };
+    },
+  });
+  for (let i = 0; i <= 11; i++) {
+    boxes = scene(i);
+    if (i === 11) boxes.push(label);
+    await session.run();
+    const reference = requests.at(-1).rows.find(row => row.role === 'dialogue').reference;
+    assert.equal(reference.speaker, 'トラム');
+    assert.equal(reference.history.length, Math.min(i, 10));
+    assert.equal(requests.length, i + 1);
+  }
+  const { rows, body } = requests.at(-1);
+  assert.equal(rows[0].role, 'label');
+  assert.equal(rows[0].reference, undefined);
+  assert.deepEqual(rows[1].reference.history[0].original, [scene(1)[1].text]);
+  assert.deepEqual(rows[1].reference.history.at(-1).translated, ['>' + scene(10)[1].text]);
+  assert.doesNotMatch(body.messages[0].content, /お帰り/);
+  await session.run();
+  assert.equal(scans, 12);
+  assert.equal(requests.length, 12);
+  displayed = false;
+  boxes = scene(12);
+  await session.run();
+  displayed = true;
+  boxes = scene(13);
+  await session.run();
+  assert.deepEqual(requests.at(-1).rows[0].reference.history.at(-1).original, [scene(11)[1].text]);
+  await api.translateTitles(['お知らせ']);
+  assert.deepEqual(requests.at(-1).rows, [{ id: 0, text: 'お知らせ' }]);
+  await api.translateOcrScreenshot(png, async () => scene(20));
+  assert.deepEqual(requests.at(-1).rows, [{ id: 0, text: scene(20)[1].text }]);
+  boxes = [{ ...label, text: '神殿' }];
+  await session.run();
+  assert.deepEqual(requests.at(-1).rows, [{ id: 0, text: '神殿' }]);
+  boxes = scene(14);
+  await session.run();
+  assert.deepEqual(requests.at(-1).rows[0].reference.history, []);
+  session.clearHistory();
+  boxes = scene(15);
+  await session.run();
+  assert.deepEqual(requests.at(-1).rows[0].reference.history, []);
+});
+
+test('continuous OCR keeps narration, isolates menu pairs and reuses non-story frames', async t => {
+  const { createContinuousTranslation } = require('../lib/continuous-translation');
+  const { client, requests } = await provider(t);
+  const api = client();
+  const head = text => ({ text, x: 0.04, y: 0.72, width: 0.13, height: 0.05 });
+  const line = text => ({ text, x: 0.04, y: 0.78, width: 0.55, height: 0.05 });
+  let boxes, scans = 0;
+  const session = createContinuousTranslation({
+    cancel() {}, notify() {},
+    async translate(ticket) {
+      const png = Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), Buffer.from(JSON.stringify(boxes))]);
+      const result = await api.translateOcrScreenshot(png, async () => { scans++; return boxes; }, undefined, ticket);
+      return { ok: !!result };
+    },
+  });
+  async function show(...items) {
+    boxes = items;
+    await session.run();
+    return requests.at(-1).rows;
+  }
+  const anna = head('アンナ');
+  await show(anna, line('「王子、こちらへ！」'));
+  const narration = line('そして彼女は静かに振り返った。');
+  const [row] = await show(narration);
+  assert.equal(row.reference.history.length, 1);
+  assert.equal(row.reference.speaker, undefined);
+  const [following] = await show(anna, line('「待って！」'));
+  assert.deepEqual(following.reference.history.at(-1).original, [narration.text]);
+  let index = 0;
+  for (const menu of [
+    [head('攻撃力'), line('攻撃力がアップします。')],
+    [head('ショップ'), line('アイテムを購入しますか？')],
+    [head('設定'), line('音量を変更します。')],
+    [{ ...head('お知らせ'), y: 0.1 }, line('「キャンペーン」開催中！')],
+    [line('「イベント」開催中！')],
+    [head('神殿')],
+  ]) {
+    const before = scans;
+    const rows = await show(...menu);
+    assert.ok(rows.every(item => !item.reference), JSON.stringify(rows));
+    assert.ok(rows.some(item => item.text === menu.at(-1).text));
+    const count = requests.length;
+    await show(...menu);
+    await show(...menu);
+    assert.equal(scans, before + 1);
+    assert.equal(requests.length, count);
+    const [next] = await show(anna, line('「ただいま！' + index++ + '」'));
+    assert.deepEqual(next.reference.history, []);
+  }
+});

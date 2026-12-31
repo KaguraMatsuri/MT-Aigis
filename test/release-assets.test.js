@@ -10,7 +10,7 @@ const zlib = require('node:zlib');
 const { verifyReleaseArtifacts } = require('../scripts/verify-release-artifacts');
 
 const root = path.join(__dirname, '..');
-const read = (relativePath) => fs.readFileSync(path.join(root, relativePath), 'utf8');
+const read = (relativePath) => fs.readFileSync(path.join(root, relativePath), 'utf8').replace(/\r\n/g, '\n');
 
 test('uses the official compiled macOS Icon asset', () => {
   const packageJson = JSON.parse(read('package.json'));

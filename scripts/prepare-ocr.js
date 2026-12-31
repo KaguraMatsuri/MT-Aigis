@@ -120,6 +120,7 @@ async function prepare(target) {
       '3840c5c0c61c294264d2dd77b8777be6ddd90121ef4e0e64abcd22edea581d6e');
     fs.copyFileSync(license, path.join(temp, 'licenses', 'PaddleOCR.txt'));
     await runtime(temp, rid, library);
+    if (rid.startsWith('win-')) require('./windows-ocr-runtime').copyWindowsRuntime(temp, rid.slice(4));
     fs.rmSync(dest, { recursive: true, force: true });
     fs.renameSync(temp, dest);
   } finally {

@@ -104,8 +104,18 @@ test('preserves manual choices, saves Traditional Chinese, and resolves Auto wit
 test('provides complete dictionaries in all supported languages and preserves interpolation', () => {
   const main = mainHarness({ language: 'zh-Hant' });
   const appTables = vm.runInContext('APP_TEXT', main.context);
+  const placeholders = text => (text.match(/\{\w+\}/g) || []).sort();
   for (const language of ['zh-Hant', 'en', 'ja']) {
     assert.deepEqual(Object.keys(appTables[language]).sort(), Object.keys(appTables.zh).sort());
+    for (const [key, text] of Object.entries(appTables[language])) {
+      assert.ok(text.trim(), key);
+      assert.deepEqual(placeholders(text), placeholders(appTables.zh[key]), key);
+    }
+  }
+  for (const lang of ['zh', 'zh-Hant', 'en', 'ja']) {
+    const message = main.context.appText('updateAppImageReady', { file: 'MT-Aigis.AppImage' }, lang);
+    assert.ok(message.endsWith('MT-Aigis.AppImage'));
+    assert.ok(appTables[lang].updatePackageReady.startsWith(message.split(' MT-Aigis.AppImage')[0]));
   }
   assert.equal(main.context.appText('aboutMenu'), '關於 MT-Aigis');
   assert.equal(main.context.appText('updateAvailable', { version: '2.0.0' }), '發現新版本 2.0.0');
@@ -118,6 +128,7 @@ test('provides complete dictionaries in all supported languages and preserves in
     for (const [key, text] of Object.entries(sidebar.i18n[language])) {
       assert.equal(typeof text, 'string', key);
       assert.ok(text.length > 0, key);
+      assert.deepEqual(placeholders(text), placeholders(sidebar.i18n.zh[key]), key);
     }
     assert.equal(sidebar.scrollLabels[language].length, 5);
   }
@@ -306,4 +317,19 @@ test('passes the effective client language through the existing autofill suggest
   assert.equal(suggestion.available, true);
   assert.equal(suggestion.label, 'test@example.com');
   assert.equal(JSON.stringify(suggestion).includes('secret'), false);
+});
+
+test('the Windows directory wizard and custom installer checks include all four locales', () => {
+  const { nsis } = require('../package.json').build;
+  assert.equal(nsis.oneClick, false);
+  assert.equal(nsis.allowToChangeInstallationDirectory, true);
+  assert.deepEqual(nsis.installerLanguages, ['en_US', 'zh_CN', 'zh_TW', 'ja_JP']);
+  const script = fs.readFileSync(path.join(root, nsis.include), 'utf8');
+  const keys = [...script.matchAll(/MessageBox .*"\$\((\w+)\)"/g)].map(match => match[1]);
+  assert.ok(keys.length);
+  for (const key of keys) {
+    const ids = [...script.matchAll(/^LangString (\w+) (\d+) "[^"\r\n]+"/gm)]
+      .filter(match => match[1] === key).map(match => Number(match[2]));
+    assert.deepEqual(ids.sort(), [1028, 1033, 1041, 2052], key);
+  }
 });

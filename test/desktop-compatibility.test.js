@@ -176,3 +176,47 @@ test('release verification rejects wrong targets, modified downloads, incomplete
   fs.writeFileSync(file, 'corrupted');
   await assert.rejects(verifyDesktopTarget(target, directory, version), /SHA-512/);
 });
+
+test('portable Linux updates stay independent from distribution packages', async t => {
+  const directory = scratch(t);
+  const target = 'linux-x64-appimage';
+  for (const distro of ['ubuntu', 'debian', 'arch', '']) {
+    assert.equal(desktopUpdateTarget('linux', 'x64', distro, true), target);
+  }
+  assert.equal(desktopUpdateTarget('linux', 'arm64', 'ubuntu', true), '');
+  assert.equal(desktopUpdateTarget('win32', 'x64', '', true), 'win-x64');
+  const name = 'MT-Aigis-2.0.0-linux-x64.AppImage';
+  fs.writeFileSync(path.join(directory, name), 'portable');
+  await createManifest(target, directory, '2.0.0');
+  assert.deepEqual(await verifyDesktopTarget(target, directory, '2.0.0'), [name, 'latest-linux-x64-appimage.json']);
+  const manifest = JSON.parse(fs.readFileSync(path.join(directory, manifestName(target)), 'utf8'));
+  for (const other of ['linux-x64-deb', 'linux-x64-pacman', 'win-x64']) {
+    assert.throws(() => validateDesktopManifest(manifest, other), /target/);
+    assert.throws(() => validateDesktopManifest({ ...manifest, target: other }, other), /asset/);
+  }
+});
+
+test('Windows OCR packaging uses matching app-local CRT files, including ia32', t => {
+  const { copyWindowsRuntime } = require('../scripts/windows-ocr-runtime');
+  const root = scratch(t);
+  for (const [arch, machine] of [['x86', 0x14c], ['arm64', 0xaa64], ['x64', 0x8664]]) {
+    const source = path.join(root, arch, 'Microsoft.VC143.CRT');
+    const dest = path.join(root, arch, '游戏 テスト & (1)');
+    fs.mkdirSync(source, { recursive: true });
+    fs.mkdirSync(dest);
+    const bytes = Buffer.alloc(96);
+    bytes.write('MZ');
+    bytes.writeUInt32LE(64, 60);
+    bytes.write('PE', 64);
+    bytes.writeUInt16LE(machine, 68);
+    const names = ['msvcp140.dll', 'msvcp140_1.dll', 'vcruntime140.dll'];
+    if (arch === 'x64') names.push('vcruntime140_1.dll');
+    for (const name of names) fs.writeFileSync(path.join(source, name), bytes);
+    copyWindowsRuntime(dest, arch, root);
+    assert.deepEqual(fs.readdirSync(dest).sort(), names.sort());
+    fs.writeFileSync(path.join(source, names[0]), Buffer.alloc(96));
+    assert.throws(() => copyWindowsRuntime(dest, arch, root), /msvcp140/);
+    fs.unlinkSync(path.join(source, names[0]));
+    assert.throws(() => copyWindowsRuntime(dest, arch, root), /ENOENT/);
+  }
+});

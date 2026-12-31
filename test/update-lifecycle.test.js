@@ -44,7 +44,7 @@ function fixture(t) {
   const events = [], timers = [], handlers = new Map(), listeners = new Map();
   const counts = { manifest: 0, release: 0, download: 0, close: 0, quit: 0, save: 0, flush: 0, cookieFlush: 0 };
   const context = vm.createContext({
-    URL, Buffer, Readable, pipeline, crypto, fs, path, os, AbortController, AbortSignal, Date,
+    URL, Buffer, Readable, pipeline, crypto, fs, path, os, process, AbortController, AbortSignal, Date,
     ...helpers, ...targets,
     UPDATE_TARGET: 'mac-arm64', GITHUB_RELEASE_API_URL: releaseUrl, CHROME_UA: 'fixture',
     updateState: {}, updateMessage: null, updateDownloadTask: null, updatePrompt: null, updateProgressFallback: false,
@@ -494,6 +494,12 @@ test('reveals a verified Linux package without opening it or quitting', async t 
   c.shell.showItemInFolder = file => assert.equal(file, installer);
   c.shell.openPath = () => assert.fail('Linux packages are installed by the system package manager');
   assert.equal((await c.finishUpdateDownload(installer, 'deb')).status, 'package-ready');
+  const portable = installer.replace('.deb', '.AppImage');
+  const revealed = [];
+  c.shell.showItemInFolder = file => revealed.push(file);
+  assert.equal((await c.finishUpdateDownload(portable, 'appimage')).status, 'package-ready');
+  assert.deepEqual(revealed, [portable]);
+  assert.equal(c.updateMessage.key, 'updateAppImageReady');
   assert.equal(h.counts.quit, 0);
   assert.ok(!h.timers.some(timer => timer.delay === 600));
 });

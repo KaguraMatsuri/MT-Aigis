@@ -218,3 +218,50 @@ test('does not take over another debugger and recovers after devtools close or a
   assert.equal(h.commands().at(-1).enabled, true);
   h.policy.dispose();
 });
+
+test('only minimize limits game frames and restore immediately lifts the limit', () => {
+  const h = fixture();
+  h.policy.dispose();
+  const changes = [];
+  const policy = installGameBackgroundActivity(h.window, h.contents, {
+    isGameUrl: () => true, setFrameLimit: value => changes.push(value), onError: assert.fail,
+  });
+  for (const event of ['blur', 'hide', 'show', 'focus']) h.window.emit(event);
+  assert.deepEqual(changes, []);
+  h.window.emit('minimize');
+  h.window.emit('restore');
+  policy.dispose();
+  h.window.emit('minimize');
+  assert.deepEqual(changes, [true, false]);
+});
+
+test('game frame limiter batches callbacks, honors cancellation and restores at the next native frame', t => {
+  const vm = require('node:vm');
+  const { installGameFrameLimit } = require('../resources/game-audio-preload');
+  for (const hz of [60, 90, 120, 144]) {
+    const queue = new Map();
+    let next = 1, frames = 0, time = 0;
+    const window = {
+      requestAnimationFrame(fn) { queue.set(next, fn); return next++; },
+      cancelAnimationFrame(id) { queue.delete(id); }, reportError: assert.fail,
+    };
+    vm.runInNewContext('(' + installGameFrameLimit.toString() + ')()', { window });
+    function tick() {
+      time += 1000 / hz;
+      const batch = [...queue.values()];
+      queue.clear();
+      for (const fn of batch) fn(time);
+    }
+    function draw() { frames++; window.requestAnimationFrame(draw); }
+    window.__MT_GAME_FRAME_LIMIT__(true);
+    window.requestAnimationFrame(draw);
+    const id = window.requestAnimationFrame(assert.fail);
+    window.cancelAnimationFrame(id);
+    for (let i = 0; i < hz * 2; i++) tick();
+    t.diagnostic(hz + ' Hz: ' + frames + ' draws in 2 s');
+    assert.equal(frames, 30);
+    window.__MT_GAME_FRAME_LIMIT__(false);
+    for (let i = 0; i < hz; i++) tick();
+    assert.equal(frames, 30 + hz);
+  }
+});

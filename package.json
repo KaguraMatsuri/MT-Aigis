@@ -1,6 +1,6 @@
 {
   "name": "mt-aigis",
-  "version": "1.9.0",
+  "version": "1.9.1",
   "author": "No.zomu (KaguraMatsuri)",
   "license": "MIT",
   "description": "Unofficial Millennium War Aigis desktop client",
@@ -17,12 +17,12 @@
     "dist:win:x64": "electron-builder --win nsis --x64 --publish never",
     "dist:win:arm64": "electron-builder --win nsis --arm64 --publish never",
     "dist:win:ia32": "node scripts/build-windows-legacy.js",
-    "dist:linux": "electron-builder --linux deb pacman --x64 --publish never",
+    "dist:linux": "electron-builder --linux deb pacman AppImage --x64 --publish never",
     "dist:mac": "electron-builder --mac --arm64 -c.mac.icon=resources/icon.png",
     "dist:dir": "electron-builder --dir --mac --arm64 -c.mac.identity=null -c.mac.icon=resources/icon.png"
   },
   "devDependencies": {
-    "electron": "45.7.0",
+    "electron": "45.8.3",
     "electron-builder": "^26.15.3",
     "js-yaml": "4.3.2",
     "tar": "7.5.22",
@@ -46,6 +46,7 @@
         "to": "ocr",
         "filter": [
           "mt-ocr", "mt-ocr.exe", "libonnxruntime.dylib", "libonnxruntime.so", "onnxruntime.dll",
+          "msvcp140*.dll", "vcruntime140*.dll",
           "det.onnx", "rec.onnx", "keys.json", "licenses/*.txt"
         ]
       }
@@ -79,7 +80,7 @@
       "signIgnore": "/Contents/Resources/ocr/(det|rec)\\.onnx$",
       "category": "public.app-category.games",
       "icon": "resources/MT-Aigis.icon",
-      "bundleVersion": "1.9.0",
+      "bundleVersion": "1.9.1",
       "minimumSystemVersion": "15.0",
       "executableName": "MT-Aigis",
       "target": [
@@ -106,17 +107,22 @@
       "buildUniversalInstaller": false,
       "installerLanguages": ["en_US", "zh_CN", "zh_TW", "ja_JP"],
       "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
       "perMachine": false,
       "include": "scripts/windows-installer.nsh"
     },
     "linux": {
-      "target": ["deb", "pacman"],
+      "target": ["deb", "pacman", "AppImage"],
       "icon": "resources/icon.png",
       "executableName": "mt-aigis",
       "syncDesktopName": true,
       "category": "Game",
       "synopsis": "Millennium War Aigis desktop client",
       "maintainer": "No.zomu (KaguraMatsuri) <SeaRoach@proton.me>"
+    },
+    "toolsets": { "appimage": "1.0.3" },
+    "appImage": {
+      "artifactName": "MT-Aigis-${version}-linux-x64.AppImage"
     },
     "deb": {
       "artifactName": "MT-Aigis-${version}-linux-x64.deb",

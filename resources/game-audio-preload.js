@@ -149,8 +149,63 @@ function installGameAudio(initialVolume) {
   return true;
 }
 
+// Install before the game caches requestAnimationFrame. Foreground requests
+// retain their native handles. Only callbacks queued while minimized are batched.
+function installGameFrameLimit() {
+  if (window.__MT_GAME_FRAME_LIMIT__ || typeof window.requestAnimationFrame !== 'function') return;
+  const request = window.requestAnimationFrame.bind(window);
+  const cancel = window.cancelAnimationFrame.bind(window);
+  let limited = false;
+  let handle = null;
+  let nextId = -1;
+  let deadline = 0;
+  const pending = new Map();
+
+  function paint(time) {
+    handle = null;
+    if (limited && time + 0.5 < deadline) {
+      handle = request(paint);
+      return;
+    }
+    if (limited) deadline = Math.max(deadline || time, time - 16) + 1000 / 15;
+    for (const id of Array.from(pending.keys())) {
+      const callback = pending.get(id);
+      if (!pending.delete(id)) continue;
+      try { callback.call(window, time); } catch (error) { window.reportError(error); }
+    }
+  }
+
+  window.requestAnimationFrame = callback => {
+    if (!limited || typeof callback !== 'function') return request(callback);
+    const id = nextId--;
+    pending.set(id, callback);
+    if (handle === null) handle = request(paint);
+    return id;
+  };
+  window.cancelAnimationFrame = id => {
+    if (!pending.delete(Number(id))) return cancel(id);
+    if (!pending.size && handle !== null) {
+      cancel(handle);
+      handle = null;
+    }
+  };
+  Object.defineProperty(window, '__MT_GAME_FRAME_LIMIT__', {
+    value(enabled) {
+      limited = enabled === true;
+      deadline = 0;
+    },
+  });
+}
+
 if (typeof document !== 'undefined' && /^https?:$/.test(location.protocol)) {
   const { contextBridge, ipcRenderer } = require('electron');
+  if (/(^|\.)millennium-war\.net$|^drc1bk94f7rq8\.cloudfront\.net$/i.test(location.hostname) &&
+      /\/aigis(?:_[a-z0-9-]+)?\.html?$/i.test(location.pathname)) {
+    contextBridge.executeInMainWorld({ func: installGameFrameLimit });
+    ipcRenderer.on('game:frame-limit', (_, enabled) => contextBridge.executeInMainWorld({
+      func: value => window.__MT_GAME_FRAME_LIMIT__?.(value), args: [enabled === true],
+    }));
+  }
   // Install before page scripts create audio nodes; wait silently for the saved level.
   contextBridge.executeInMainWorld({ func: installGameAudio, args: [0] });
   let revision = -1;
@@ -168,4 +223,4 @@ if (typeof document !== 'undefined' && /^https?:$/.test(location.protocol)) {
   });
 }
 
-if (typeof module !== 'undefined') module.exports = { installGameAudio };
+if (typeof module !== 'undefined') module.exports = { installGameAudio, installGameFrameLimit };
