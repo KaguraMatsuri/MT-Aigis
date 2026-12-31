@@ -81,6 +81,8 @@ const MIN_WINDOW_H = 620;
 const SIDEBAR_OPEN_WIDTH = 360;
 const SIDEBAR_CLOSED_WIDTH = 44;
 const SIDEBAR_TRANSITION_TIMEOUT = 600;
+// loadFile and pathToFileURL can encode the same path differently (e.g. RUNNER~1).
+const MAIN_WINDOW_URL = pathToFileURL(path.join(__dirname, 'ui', 'index.html')).href;
 const VIEW_PARTITION = 'persist:mt-aigis-view';
 const TEMPORARY_VIEW_PARTITION = 'mt-aigis-temporary';
 const CHROME_VERSION = process.versions.chrome || '144.0.0.0';
@@ -1432,7 +1434,7 @@ function createWindow() {
     stopContinuousTranslation();
     resetTranslations();
   });
-  mainWindow.loadFile(path.join(__dirname, 'ui', 'index.html'));
+  mainWindow.loadURL(MAIN_WINDOW_URL);
   mainWindow.once('ready-to-show', () => {
     updateLayout(false);
     mainWindow.show();
@@ -3796,7 +3798,7 @@ function isWindowControlSender(event) {
   if (!mainWindow || mainWindow.isDestroyed()) return false;
   const contents = mainWindow.webContents;
   return event.sender === contents && !!event.senderFrame && event.senderFrame === contents.mainFrame &&
-    event.senderFrame.url === pathToFileURL(path.join(__dirname, 'ui', 'index.html')).href;
+    event.senderFrame.url === MAIN_WINDOW_URL;
 }
 
 ipcMain.handle('window:mini:open', (event) => {

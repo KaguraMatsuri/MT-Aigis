@@ -23,7 +23,8 @@ if (!process.versions.electron) {
 const { app, BrowserWindow, nativeTheme, screen } = require('electron');
 const root = path.join(__dirname, '..');
 const scratch = process.env.MT_AIGIS_SMOKE_DIRECTORY;
-const source = path.join(scratch, 'application');
+// Exercise the tilde in Windows short paths (e.g. RUNNER~1) on every host.
+const source = path.join(scratch, 'application~1');
 fs.mkdirSync(source);
 for (const entry of ['main.js', 'preload.js', 'lib', 'resources', 'ui']) {
   fs.cpSync(path.join(root, entry), path.join(source, entry), { recursive: true });

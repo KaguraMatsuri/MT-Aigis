@@ -254,7 +254,7 @@ function hostFixture(t, { config = defaultConfig(), store = { save() {} }, deskt
   mainWindow.contentView.addChildView(overlayView);
   const handlers = new Map();
   const context = vm.createContext({
-    path, pathToFileURL, __dirname: root, process: { platform: 'darwin' }, TOP_BAR_H: 48,
+    MAIN_WINDOW_URL: mainWindow.webContents.mainFrame.url, process: { platform: 'darwin' }, TOP_BAR_H: 48,
     DESKTOP: desktop, quitFlushComplete: false, flushSessionData: () => Promise.resolve(),
     BOTTOM_BAR_H: 52, SIDEBAR_OPEN_WIDTH: 360, SIDEBAR_CLOSED_WIDTH: 44, sidebarCollapsed: false,
     mainWindow, gameView, overlayView, currentConfig: config,
@@ -300,8 +300,10 @@ test('resizes and restores the same window without moving the live game or overl
   const open = h.handlers.get('window:mini:open');
   assert.equal(open(unauthorized), false);
   const trustedURL = h.event.senderFrame.url;
-  h.event.senderFrame.url = 'https://example.test/';
-  assert.equal(open(h.event), false);
+  for (const url of ['https://example.test/', new URL('about.html', trustedURL).href, trustedURL + '?other']) {
+    h.event.senderFrame.url = url;
+    assert.equal(open(h.event), false);
+  }
   h.event.senderFrame.url = trustedURL;
   assert.equal(h.controls({ opacity: 30 }), null);
 
