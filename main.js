@@ -1689,6 +1689,13 @@ function createGameView() {
   gameView.webContents.setUserAgent(CHROME_UA);
   gameView.webContents.setBackgroundThrottling(false);
   gameBackgroundActivity = installGameBackgroundActivity(mainWindow, gameView.webContents, {
+    setFrameLimit(enabled) {
+      forEachGameFrame(frame => {
+        if (!frame.isDestroyed() && !frame.detached && isPlayableGameFrame(frame.url)) {
+          frame.send('game:frame-limit', enabled);
+        }
+      });
+    },
     isGameUrl,
     onError: error => debugLog('game-background-error', error.message),
   });
@@ -1735,6 +1742,7 @@ function createGameView() {
         );
       const adapterTask = installGameFrameAdapter(frame);
       if (frame && isPlayableGameFrame(frame.url)) {
+        if (mainWindow.isMinimized()) frame.send('game:frame-limit', true);
         adapterTask.finally(() => {
           if (gameView === view && gameContentEpoch === epoch) markGameContentReady();
         });
@@ -1743,7 +1751,8 @@ function createGameView() {
   });
 
   gameView.webContents.on('did-start-navigation', (details, url, isInPlace, isMainFrame) => {
-    if (details.isMainFrame || isMainFrame || clickerFrames.has(details.frame)) {
+    if (details.isMainFrame || isMainFrame || clickerFrames.has(details.frame) || isPlayableGameFrame(details.url)) {
+      screenSession?.clearHistory();
       screenSession?.pause();
       cancelTranslation('screenshot');
       if (overlayState?.kind === 'game-translation') closeOverlay();
@@ -2202,6 +2211,7 @@ function cancelTranslation(kind) {
 }
 
 function resetTranslations() {
+  if (translationClient) screenSession?.clearHistory();
   for (const kind of translationTasks.keys()) cancelTranslation(kind);
   translationClient = null;
   if (overlayState?.kind === 'game-translation') closeOverlay();
@@ -3987,7 +3997,7 @@ ipcMain.handle('translation:screenshot', (event) => {
   return { ok: true };
 });
 
-function translateGameScreen() {
+function translateGameScreen(ticket) {
   const unavailable = { ok: false, error: 'unavailable' };
   const view = gameView;
   if (!canTranslateScreen() || overlayState) return unavailable;
@@ -4001,9 +4011,11 @@ function translateGameScreen() {
       const shot = await captureGameImage(view, current, () => screenGeometry(view), signal);
       if (!shot || !current()) return unavailable;
       // Only an explicit, saved opt-out permits sending the game image.
+      const story = ticket && isGameUrl(url) && gameContentReady ? ticket : undefined;
+      if (ticket && !story) ticket.clear();
       const translated = currentConfig.translation.localOcr === false
         ? await api.translateScreenshot(shot.png, signal)
-        : await api.translateOcrScreenshot(shot.png, undefined, signal);
+        : await api.translateOcrScreenshot(shot.png, undefined, signal, story);
       if (!current()) return cancelled;
       if (!translated?.length) return { ok: false, error: 'empty' };
       const opened = await showOverlay({

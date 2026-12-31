@@ -138,3 +138,35 @@ test('resized game labels and clicks use identical coordinates at different zoom
     }
   }
 });
+
+test('cancelled or late translations cannot clear or append to the displayed story', async () => {
+  const calls = [];
+  const session = createContinuousTranslation({
+    notify() {}, cancel() {},
+    translate(ticket) {
+      const gate = Promise.withResolvers();
+      calls.push({ ticket, gate });
+      return gate.promise;
+    },
+  });
+  const old = session.run();
+  session.pause();
+  const fresh = session.run();
+  calls[1].ticket.pending = { original: ['new'] };
+  calls[1].gate.resolve({ ok: true });
+  await fresh;
+  calls[0].ticket.clear();
+  calls[0].ticket.pending = { original: ['old'] };
+  calls[0].gate.resolve({ ok: true });
+  await old;
+  const next = session.run();
+  assert.deepEqual(calls[2].ticket.turns, [{ original: ['new'] }]);
+  session.clearHistory();
+  calls[2].ticket.pending = { original: ['before navigation'] };
+  calls[2].gate.resolve({ ok: true });
+  await next;
+  const afterNavigation = session.run();
+  assert.deepEqual(calls[3].ticket.turns, []);
+  calls[3].gate.resolve({ ok: true });
+  await afterNavigation;
+});
