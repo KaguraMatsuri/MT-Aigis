@@ -44,7 +44,7 @@ function fixture(t) {
   const events = [], timers = [], handlers = new Map(), listeners = new Map();
   const counts = { manifest: 0, release: 0, download: 0, close: 0, quit: 0, save: 0, flush: 0, cookieFlush: 0 };
   const context = vm.createContext({
-    URL, Buffer, Readable, pipeline, crypto, fs, path, os, AbortController, AbortSignal, Date,
+    URL, Buffer, Readable, pipeline, crypto, fs, path, os, process, AbortController, AbortSignal, Date,
     ...helpers, ...targets,
     UPDATE_TARGET: 'mac-arm64', GITHUB_RELEASE_API_URL: releaseUrl, CHROME_UA: 'fixture',
     updateState: {}, updateMessage: null, updateDownloadTask: null, updatePrompt: null, updateProgressFallback: false,

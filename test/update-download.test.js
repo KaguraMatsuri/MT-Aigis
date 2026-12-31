@@ -30,7 +30,7 @@ function harness(options = {}) {
   const timers = [], states = [], renamed = [], removed = [];
   let maximumBuffered = 0, writtenBytes = 0, tick = 0, sink = null;
   const context = vm.createContext({
-    Readable, pipeline, crypto, Buffer, path, AbortController,
+    Readable, pipeline, crypto, Buffer, path, AbortController, process,
     UPDATE_TARGET: 'mac-arm64',
     Date: { now() { return ++tick; } },
     app: { getPath() { return downloads; } },
@@ -54,7 +54,7 @@ function harness(options = {}) {
       renameSync(from, to) { renamed.push([from, to]); fs.renameSync(from, to); },
       rmSync(file, removeOptions) { removed.push(file); fs.rmSync(file, removeOptions); },
     },
-    setTimeout(callback, delay) { const timer = { callback, delay, active: true }; timers.push(timer); return timer; },
+    setTimeout(callback, delay) { if (delay <= 2000) return setImmediate(callback); const timer = { callback, delay, active: true }; timers.push(timer); return timer; },
     clearTimeout(timer) { if (timer) timer.active = false; },
     fetchBinary: options.fetchBinary || (async () => ({
       headers: { get() { return String(options.totalBytes); } }, body: options.body,
@@ -128,13 +128,19 @@ test('handles disk write failures through the pipeline and removes the partial d
 
 test('aborts stalled downloads and clears the inactivity timer', async () => {
   let canceled = false;
-  const h = harness({ body: new ReadableStream({ cancel() { canceled = true; } }), totalBytes: 100 });
-  const pending = h.context.downloadUpdateDmg(h.manifest());
+  const h = harness({ fetchBinary: async () => ({
+    body: new ReadableStream({ cancel() { canceled = true; } }),
+  }), totalBytes: 100 });
+  const pending = assert.rejects(h.context.downloadUpdateDmg(h.manifest()), { name: 'AbortError' });
   await new Promise(setImmediate);
-  const timer = h.timers.find(timer => timer.active);
-  assert.equal(timer.delay, 30000);
-  timer.callback();
-  await assert.rejects(pending, { name: 'AbortError' });
+  for (let i = 0; i < 4; i++) {
+    for (let tick = 0; tick < 100 && !h.timers.some(t => t.active); tick++) await new Promise(resolve => setTimeout(resolve, 2));
+    const timer = h.timers.find(timer => timer.active);
+    assert.equal(timer.delay, 30000);
+    timer.callback();
+    await new Promise(setImmediate);
+  }
+  await pending;
   assert.equal(canceled, true);
   assert.equal(h.removed.length, 1);
   assert.ok(h.timers.every(timer => !timer.active));
@@ -144,11 +150,15 @@ test('aborts a stalled download response before creating a file', async () => {
   const h = harness({ fetchBinary(_url, signal) {
     return new Promise((_resolve, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }));
   } });
-  const pending = h.context.downloadUpdateDmg(h.manifest());
-  const timer = h.timers.find(timer => timer.active);
-  assert.equal(timer.delay, 8000);
-  timer.callback();
-  await assert.rejects(pending, { name: 'AbortError' });
+  const pending = assert.rejects(h.context.downloadUpdateDmg(h.manifest()), { name: 'AbortError' });
+  for (let i = 0; i < 4; i++) {
+    for (let tick = 0; tick < 100 && !h.timers.some(t => t.active); tick++) await new Promise(resolve => setTimeout(resolve, 2));
+    const timer = h.timers.find(timer => timer.active);
+    assert.equal(timer.delay, 8000);
+    timer.callback();
+    await new Promise(setImmediate);
+  }
+  await pending;
   assert.equal(h.removed.length, 1);
   assert.ok(h.timers.every(timer => !timer.active));
 });
@@ -426,5 +436,74 @@ test('only verified AppImage downloads receive owner execute permission', async 
       await assert.rejects(task, /checksum/);
       assert.deepEqual(modes, []);
     }
+  }
+});
+
+test('resumes from disk after three failed retries and a client restart over HTTP', async t => {
+  const data = Buffer.alloc(8192, 37);
+  const requests = [];
+  const server = require('node:http').createServer((req, res) => {
+    requests.push(req.headers.range);
+    if (requests.length === 1) {
+      res.writeHead(200, { 'content-length': data.length });
+      res.write(data.subarray(0, 4096));
+      setTimeout(() => res.destroy(), 80);
+    } else if (requests.length < 5) {
+      res.writeHead(503).end();
+    } else {
+      res.writeHead(206, { 'content-range': 'bytes 4096-8191/8192' }).end(data.subarray(4096));
+    }
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  function client(downloads) {
+    const h = harness({ downloads, totalBytes: data.length });
+    h.context.CHROME_UA = 'fixture';
+    h.context.fetch = (_, options) => fetch('http://127.0.0.1:' + server.address().port, options);
+    vm.runInContext(section('async function fetchBinary(', 'function appVersionValue('), h.context);
+    return h;
+  }
+  const first = client();
+  const manifest = first.manifest(crypto.createHash('sha512').update(data).digest('base64'));
+  await assert.rejects(first.context.downloadUpdateDmg(manifest), /HTTP 503/);
+  assert.equal(requests.length, 4);
+  const second = client(first.downloads);
+  const file = await second.context.downloadUpdateDmg(manifest);
+  assert.deepEqual(requests, [undefined, ...Array(4).fill('bytes=4096-')]);
+  assert.equal(second.writtenBytes, 4096);
+  assert.deepEqual(fs.readFileSync(file), data);
+});
+
+test('resumes only matching unexpired partials and validates the response range', async () => {
+  for (const scenario of ['ignored', 'invalid', 'expired', 'changed', 'active', 'crashed']) {
+    const data = Buffer.from('verified package');
+    const sha = crypto.createHash('sha512').update(data).digest('base64');
+    const h = harness({ totalBytes: data.length });
+    const manifest = h.manifest(sha);
+    const { asset, version } = h.context.validateUpdateManifest(manifest);
+    const key = crypto.createHash('sha256').update(JSON.stringify(['mac-arm64', version, asset.name,
+      asset.size, scenario === 'changed' ? 'other' : sha])).digest('hex');
+    const folder = path.join(h.downloads, 'MT-Aigis Updates', 'MT-Aigis-1.3.0-abc123');
+    fs.mkdirSync(folder, { recursive: true });
+    const pid = scenario === 'active' ? process.pid : scenario === 'crashed' ? 123456 : 0;
+    const file = path.join(folder, key + '-' + pid + '.download');
+    fs.writeFileSync(file, data.subarray(0, 5));
+    if (scenario === 'expired') fs.utimesSync(file, 1, 1);
+    h.context.Date = Date;
+    h.context.process = { pid: process.pid, kill(id, signal) {
+      assert.equal(signal, 0);
+      if (id === 123456) throw Object.assign(new Error(), { code: 'ESRCH' });
+      assert.equal(id, process.pid);
+    } };
+    h.context.fetchBinary = async (_, signal, offset) => {
+      assert.equal(offset, ['expired', 'changed', 'active'].includes(scenario) ? 0 : 5);
+      return new Response(data, scenario === 'invalid' ?
+        { status: 206, headers: { 'content-range': 'bytes 1-15/16' } } : {});
+    };
+    const task = h.context.downloadUpdateDmg(manifest);
+    if (scenario === 'invalid') await assert.rejects(task, /invalid update range/);
+    else assert.deepEqual(fs.readFileSync(await task), data);
+    if (scenario === 'expired') assert.equal(fs.existsSync(file), false);
+    if (scenario === 'active') assert.deepEqual(fs.readFileSync(file), data.subarray(0, 5));
   }
 });

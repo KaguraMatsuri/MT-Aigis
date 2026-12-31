@@ -870,17 +870,26 @@ async function fetchTextWithMeta(url) {
   };
 }
 
-async function fetchBinary(url, signal) {
+async function fetchBinary(url, signal, offset) {
   const response = await fetch(url, {
     redirect: 'follow',
     signal,
     headers: {
       'user-agent': CHROME_UA,
       accept: 'application/octet-stream,*/*',
+      'accept-encoding': 'identity',
+      ...(offset ? { Range: `bytes=${offset}-` } : {}),
     },
   });
+  if (response.status === 416 && offset) {
+    await response.body?.cancel();
+    return fetchBinary(url, signal, 0);
+  }
   if (!response.ok || !response.body) {
-    throw new Error(`HTTP ${response.status || 0}`);
+    await response.body?.cancel();
+    const error = new Error(`HTTP ${response.status || 0}`);
+    error.retryable = response.status === 408 || response.status >= 500;
+    throw error;
   }
   return response;
 }
@@ -1052,55 +1061,136 @@ async function showUpdateProgressPreview() {
 
 async function downloadUpdatePackage({ version, asset }) {
   const updateDir = path.join(app.getPath('downloads') || path.join(os.homedir(), 'Downloads'), 'MT-Aigis Updates');
-  const controller = new AbortController();
-  let timeout = null;
-  let downloadDir = null;
-  let stream = null;
-  let verificationStream = null;
-  try {
-    fs.mkdirSync(updateDir, { recursive: true });
-    downloadDir = fs.mkdtempSync(path.join(updateDir, `MT-Aigis-${version}-`));
-    const finalPath = path.join(downloadDir, asset.name);
-    const tempPath = `${finalPath}.download`;
-    const relativePath = path.relative(updateDir, finalPath);
-    if (path.basename(asset.name) !== asset.name || path.isAbsolute(relativePath) ||
-      relativePath.startsWith(`..${path.sep}`)) throw new Error('invalid update path');
-    timeout = setTimeout(() => controller.abort(), 8000);
-    const response = await fetchBinary(asset.downloadUrl, controller.signal);
-    clearTimeout(timeout);
-    timeout = setTimeout(() => controller.abort(), 30000);
-    let received = 0;
-    let lastPercent = -1;
-    let lastProgressAt = 0;
-    stream = fs.createWriteStream(tempPath, { flags: 'wx', mode: 0o600 });
-    await pipeline(
-      Readable.fromWeb(response.body),
-      async function* (source) {
-        for await (const chunk of source) {
-          clearTimeout(timeout);
-          timeout = setTimeout(() => controller.abort(), 30000);
-          received += chunk.length;
-          if (received > asset.size) throw new Error('update size mismatch');
-          const percent = Math.min(99, Math.floor((received / asset.size) * 100));
-          const now = Date.now();
-          if (percent !== lastPercent && (lastPercent < 0 || now - lastProgressAt >= 100)) {
-            setUpdateState('downloading', 'updateDownloadingPercent', { version }, { percent });
-            lastPercent = percent;
-            lastProgressAt = now;
+  const key = crypto.createHash('sha256')
+    .update(JSON.stringify([UPDATE_TARGET, version, asset.name, asset.size, asset.sha512])).digest('hex');
+  fs.mkdirSync(updateDir, { recursive: true });
+  if (path.basename(asset.name) !== asset.name || !asset.name || /^\.{1,2}$/.test(asset.name)) {
+    throw new Error('invalid update path');
+  }
+  const downloadDir = fs.mkdtempSync(path.join(updateDir, `MT-Aigis-${version}-`));
+  const finalPath = path.join(downloadDir, asset.name);
+  const tempPath = path.join(downloadDir, `${key}-${process.pid}.download`);
+  let received = 0;
+  let retain = false;
+
+  // Claim only an inactive task's regular file, never another client's directory.
+  function recover() {
+    for (const dir of fs.readdirSync(updateDir, { withFileTypes: true })) {
+      if (!dir.isDirectory() || !/^MT-Aigis-\d+\.\d+\.\d+-[a-zA-Z0-9]{6}$/.test(dir.name)) continue;
+      const folder = path.join(updateDir, dir.name);
+      if (folder === downloadDir) continue;
+      try {
+        for (const name of fs.readdirSync(folder)) {
+          const match = /^([a-f0-9]{64})-(\d+)\.download$/.exec(name);
+          if (!match) continue;
+          if (match[2] !== '0') {
+            try { process.kill(Number(match[2]), 0); continue; }
+            catch (error) { if (error.code !== 'ESRCH') continue; }
           }
-          yield chunk;
+          const file = path.join(folder, name);
+          const stat = fs.lstatSync(file);
+          if (!stat.isFile() || stat.nlink !== 1) continue;
+          if (!stat.size || Date.now() - stat.mtimeMs > 7 * 86400000 ||
+              (match[1] === key && stat.size > asset.size)) {
+            fs.unlinkSync(file);
+          } else if (!received && match[1] === key) {
+            fs.renameSync(file, tempPath);
+            received = stat.size;
+          } else continue;
+          fs.rmdirSync(folder);
         }
-      },
-      stream,
-      { signal: controller.signal }
-    );
-    clearTimeout(timeout);
-    timeout = null;
+      } catch { /* A concurrent client may already have claimed this file. */ }
+    }
+  }
+
+  async function transfer() {
+    const controller = new AbortController();
+    let timeout = setTimeout(() => controller.abort(), 8000);
+    let stream;
+    try {
+      const response = await fetchBinary(asset.downloadUrl, controller.signal, received);
+      clearTimeout(timeout);
+      if (response.status === 206) {
+        const expected = `bytes ${received}-${asset.size - 1}/${asset.size}`;
+        if (response.headers.get('content-range') !== expected) throw new Error('invalid update range');
+      } else if (received) {
+        // A server ignoring Range returned a full response.
+        fs.unlinkSync(tempPath);
+        received = 0;
+      }
+      let flags = 'wx';
+      if (received) {
+        const stat = fs.lstatSync(tempPath);
+        if (!stat.isFile() || stat.nlink !== 1 || stat.size !== received) throw new Error('invalid update file');
+        flags = fs.constants.O_WRONLY | fs.constants.O_APPEND | (fs.constants.O_NOFOLLOW || 0);
+      }
+      stream = fs.createWriteStream(tempPath, { flags, mode: 0o600 });
+      timeout = setTimeout(() => controller.abort(), 30000);
+      let lastPercent = -1;
+      let lastProgressAt = 0;
+      await pipeline(
+        Readable.fromWeb(response.body),
+        async function* (source) {
+          for await (const chunk of source) {
+            clearTimeout(timeout);
+            timeout = setTimeout(() => controller.abort(), 30000);
+            received += chunk.length;
+            if (received > asset.size) throw new Error('update size mismatch');
+            const percent = Math.min(99, Math.floor((received / asset.size) * 100));
+            const now = Date.now();
+            if (percent !== lastPercent && (lastPercent < 0 || now - lastProgressAt >= 100)) {
+              setUpdateState('downloading', 'updateDownloadingPercent', { version }, { percent });
+              lastPercent = percent;
+              lastProgressAt = now;
+            }
+            yield chunk;
+          }
+        },
+        stream,
+        { signal: controller.signal }
+      );
+    } catch (error) {
+      controller.abort();
+      clearTimeout(timeout);
+      // An abort can reject the pipeline while the file is still opening.
+      if (stream && !stream.closed) {
+        await new Promise(resolve => {
+          stream.once('close', resolve);
+          stream.destroy();
+        });
+      }
+      throw error;
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+
+  try {
+    recover();
+    for (let attempt = 0; received < asset.size; attempt++) {
+      try {
+        await transfer();
+        break;
+      } catch (error) {
+        const code = error.cause?.code || error.code;
+        if (!error.retryable && error.name !== 'AbortError' &&
+            !/^(ECONNRESET|ECONNREFUSED|ETIMEDOUT|EAI_AGAIN|ENOTFOUND|ENETUNREACH|UND_ERR_SOCKET|UND_ERR_CONNECT_TIMEOUT)$/.test(code)) throw error;
+        const partial = fs.lstatSync(tempPath, { throwIfNoEntry: false });
+        received = partial?.size || 0;
+        if (partial && !received) fs.unlinkSync(tempPath);
+        if (received === asset.size) break;
+        if (attempt >= 3) {
+          retain = received > 0 && received < asset.size;
+          throw error;
+        }
+        await new Promise(resolve => setTimeout(resolve, 500 * 2 ** attempt));
+      }
+    }
     const stat = fs.lstatSync(tempPath);
-    if (!stat.isFile() || stat.size !== asset.size || received !== asset.size) throw new Error('update size mismatch');
+    if (!stat.isFile() || stat.nlink !== 1 || stat.size !== asset.size || received !== asset.size) throw new Error('update size mismatch');
     setUpdateState('verifying', 'updateVerifying');
     const digest = crypto.createHash('sha512');
-    verificationStream = fs.createReadStream(tempPath);
+    const verificationStream = fs.createReadStream(tempPath);
     for await (const chunk of verificationStream) digest.update(chunk);
     if (!matchesSha512(digest.digest('base64'), asset.sha512)) {
       throw new Error('update checksum mismatch');
@@ -1110,15 +1200,13 @@ async function downloadUpdatePackage({ version, asset }) {
     if (asset.packageType === 'exe') await verifyWindowsInstaller(finalPath);
     return finalPath;
   } catch (error) {
-    controller.abort();
-    if (stream) stream.destroy();
-    if (verificationStream) verificationStream.destroy();
-    if (downloadDir) {
+    if (retain) {
+      try { fs.renameSync(tempPath, path.join(downloadDir, `${key}-0.download`)); }
+      catch { /* Keep the process-owned partial for recovery after restart. */ }
+    } else {
       try { fs.rmSync(downloadDir, { recursive: true, force: true }); } catch {}
     }
     throw error;
-  } finally {
-    clearTimeout(timeout);
   }
 }
 
