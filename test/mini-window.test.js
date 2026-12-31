@@ -226,7 +226,7 @@ test('keeps a game drag visible outside the mini window until mouse release or c
 });
 
 const root = path.join(__dirname, '..');
-const source = fs.readFileSync(path.join(root, 'main.js'), 'utf8');
+const source = fs.readFileSync(path.join(root, 'main.js'), 'utf8').replace(/\r\n/g, '\n');
 function section(start, end) {
   const first = source.indexOf(start), last = source.indexOf(end, first);
   assert.ok(first >= 0 && last > first);

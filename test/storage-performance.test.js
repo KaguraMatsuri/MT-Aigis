@@ -6,6 +6,9 @@ const test = require('node:test');
 const vm = require('node:vm');
 
 const root = path.join(__dirname, '..');
+const configDir = '/virtual/config';
+const configFile = path.join(configDir, 'config.enc');
+const keyFile = path.join(configDir, 'master.key');
 
 function loadWithFs(file, fakeFs, { execFileSync, ...globals } = {}) {
   const context = vm.createContext({
@@ -35,11 +38,11 @@ test('reuses a verified configuration key across saves and decryptions', () => {
     process: { platform: 'darwin' },
     execFileSync() { keychainReads++; return Buffer.alloc(32, 7).toString('base64'); },
   });
-  const store = new exports.SecureConfigStore('/virtual/config');
+  const store = new exports.SecureConfigStore(configDir);
   for (let i = 0; i < 10; i++) store.save({ ...exports.defaultConfig(), fixture: i });
   assert.equal(store.load().fixture, 9);
   assert.equal(keychainReads, 1);
-  const restarted = new exports.SecureConfigStore('/virtual/config');
+  const restarted = new exports.SecureConfigStore(configDir);
   assert.equal(restarted.load().fixture, 9);
   assert.equal(keychainReads, 2);
 });
@@ -52,7 +55,7 @@ test('does not cache an invalid configuration key after a failed operation', () 
     readFileSync() { reads++; return valid ? Buffer.alloc(32, 1) : Buffer.alloc(4); },
   };
   const { SecureConfigStore } = loadWithFs('lib/secure-config.js', fakeFs, { process: { platform: 'linux' } });
-  const store = new SecureConfigStore('/virtual/config');
+  const store = new SecureConfigStore(configDir);
   assert.throws(() => store.getOrCreateKey());
   valid = true;
   assert.equal(store.getOrCreateKey().length, 32);
@@ -88,12 +91,12 @@ function configKeyFixture(platform, legacy) {
   } else {
     original = Buffer.from(JSON.stringify(exports.encryptEnvelope(plain, validKey)));
   }
-  disk.set('/virtual/config/config.enc', original);
+  disk.set(configFile, original);
   return {
-    store: new exports.SecureConfigStore('/virtual/config'), original,
-    readConfig() { return disk.get('/virtual/config/config.enc'); },
+    store: new exports.SecureConfigStore(configDir), original,
+    readConfig() { return disk.get(configFile); },
     recoverKey() { availableKey = validKey; },
-    restart() { return new exports.SecureConfigStore('/virtual/config'); },
+    restart() { return new exports.SecureConfigStore(configDir); },
     get keyReads() { return keyReads; },
   };
 }
@@ -158,14 +161,14 @@ test('never creates or replaces a key when the existing configuration cannot be 
     const original = Buffer.from(JSON.stringify(exports.encryptEnvelope(
       Buffer.from('{"fixture":"original"}'), Buffer.alloc(32, 3),
     )));
-    disk.set('/virtual/config/config.enc', original);
-    const store = new exports.SecureConfigStore('/virtual/config');
+    disk.set(configFile, original);
+    const store = new exports.SecureConfigStore(configDir);
     store.load();
     assert.equal(store.getStatus().healthy, false);
     assert.throws(() => store.save({ fixture: 'replacement' }));
     assert.ok(calls.every(args => args[0] === 'find-generic-password'));
-    assert.equal(disk.has('/virtual/config/master.key'), false);
-    assert.deepEqual(disk.get('/virtual/config/config.enc'), original);
+    assert.equal(disk.has(keyFile), false);
+    assert.deepEqual(disk.get(configFile), original);
   }
 });
 
@@ -182,11 +185,11 @@ test('uses an existing local fallback key without creating a replacement keychai
       throw Object.assign(new Error('fixture keychain unavailable'), { status: 36 });
     },
   });
-  disk.set('/virtual/config/master.key', key);
-  disk.set('/virtual/config/config.enc', Buffer.from(JSON.stringify(exports.encryptEnvelope(
+  disk.set(keyFile, key);
+  disk.set(configFile, Buffer.from(JSON.stringify(exports.encryptEnvelope(
     Buffer.from('{"fixture":"original"}'), key,
   ))));
-  const store = new exports.SecureConfigStore('/virtual/config');
+  const store = new exports.SecureConfigStore(configDir);
   assert.equal(store.load().fixture, 'original');
   assert.equal(store.getStatus().healthy, true);
   assert.equal(calls.length, 1);
@@ -217,11 +220,11 @@ test('creates a first-run key only for a missing keychain item, without updating
         return '';
       },
     });
-    const store = new exports.SecureConfigStore('/virtual/config');
+    const store = new exports.SecureConfigStore(configDir);
     store.save({ fixture: 'first run' });
     assert.equal(store.load().fixture, 'first run');
     assert.equal(calls.filter(args => args[0] === 'add-generic-password').length, status === 44 ? 1 : 0);
-    assert.equal(disk.has('/virtual/config/master.key'), status !== 44);
+    assert.equal(disk.has(keyFile), status !== 44);
   }
 });
 
@@ -250,7 +253,7 @@ test('rejects unsupported configuration envelopes before requesting a key', () =
     process: { platform: 'darwin' },
     execFileSync() { keyRequests++; return Buffer.alloc(32, 7).toString('base64'); },
   });
-  const store = new SecureConfigStore('/virtual/config');
+  const store = new SecureConfigStore(configDir);
   assert.throws(() => store.decryptEnvelope({ version: 999, algorithm: 'aes-256-gcm' }), /Unsupported encrypted config format/);
   assert.equal(keyRequests, 0);
 });
