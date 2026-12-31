@@ -19,7 +19,8 @@ $sentinel = New-Item -ItemType File -Path (Join-Path $parent 'keep.txt')
 
 function Install-AigisFixture([string]$File, [string]$Arguments) {
   $result = Start-Process -FilePath $File -ArgumentList "/S /currentuser $Arguments" -PassThru -Wait
-  if ($result.ExitCode -ne 0 -or !(Test-Path -LiteralPath $exe)) { throw $File }
+  if ($result.ExitCode -ne 0) { throw "$File ($($result.ExitCode))" }
+  if (!(Test-Path -LiteralPath $exe)) { throw $exe }
 }
 
 $vault = Join-Path $profileDir 'secure/vault.json'
@@ -31,10 +32,10 @@ function Test-AigisStartup {
     for ($i = 0; $i -lt 60; $i++) {
       $app.Refresh()
       if ($app.HasExited) { throw $exe }
-      if ($app.MainWindowHandle -and (!$Upgrade -or (Test-Path $vault))) { break }
+      if ($app.MainWindowHandle -ne [IntPtr]::Zero -and (!$Upgrade -or (Test-Path $vault))) { break }
       Start-Sleep -Seconds 1
     }
-    if (!$app.MainWindowHandle -or ($Upgrade -and !(Test-Path $vault))) { throw $exe }
+    if ($app.MainWindowHandle -eq [IntPtr]::Zero -or ($Upgrade -and !(Test-Path $vault))) { throw $exe }
     if (!$app.CloseMainWindow() -or !$app.WaitForExit(30000)) { throw $exe }
   } finally {
     if (!$app.HasExited) { $app.Kill($true) }
@@ -52,7 +53,15 @@ if ($Upgrade) {
   if ((Get-FileHash $old).Hash -ne $hashes[$Arch]) { throw $old }
   Install-AigisFixture $old "/D=$location"
   New-Item -ItemType Directory -Path $profileDir -Force | Out-Null
-  node -e "require('fs').writeFileSync(process.argv[1], JSON.stringify(require('./test/fixtures/vault-formats.json').embeddedKeyV2))" (Join-Path $profileDir 'credentials.json')
+  # A clean offline launch need not save any settings. Seed a legacy profile for the old app to migrate.
+  $fixture = @'
+const path = require('node:path');
+const { SecureConfigStore, defaultConfig } = require('./lib/secure-config');
+const profile = process.argv[1];
+new SecureConfigStore(path.join(profile, 'secure')).save(defaultConfig());
+require('node:fs').writeFileSync(path.join(profile, 'credentials.json'), JSON.stringify(require('./test/fixtures/vault-formats.json').embeddedKeyV2));
+'@
+  node -e $fixture $profileDir
   if ($LASTEXITCODE) { exit $LASTEXITCODE }
   Test-AigisStartup
   $before = Get-FileHash -LiteralPath $vault,$config,$keyFile
