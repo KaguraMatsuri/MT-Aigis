@@ -185,19 +185,10 @@ jobs:
           $files | ForEach-Object { Copy-Item -LiteralPath "$directory/$_" -Destination release/ }
       - name: Test signed NSIS install and uninstall
         shell: pwsh
+        env:
+          MT_AIGIS_RUNNER: ${{ runner.environment }}
         run: |
-          $arch = '${{ matrix.arch }}'
-          $location = Join-Path $env:RUNNER_TEMP "mt-aigis-$arch"
-          $installer = Get-ChildItem release -Filter '*-setup.exe'
-          $started = Start-Process -FilePath $installer.FullName -ArgumentList '/S', '/currentuser', "/D=$location" -Wait -PassThru
-          if ($started.ExitCode -ne 0) { throw "NSIS install failed ($($started.ExitCode))." }
-          $installed = Get-ChildItem -LiteralPath $location -Filter 'MT-Aigis*.exe'
-          $uninstaller = Get-ChildItem -LiteralPath $location -Filter 'Uninstall *.exe'
-          if (@($installed).Count -ne 1 -or @($uninstaller).Count -ne 1) { throw 'NSIS install is incomplete.' }
-          node test/ocr-smoke.cjs (Join-Path $location 'resources/ocr')
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $removed = Start-Process -FilePath $uninstaller.FullName -ArgumentList '/S' -Wait -PassThru
-          if ($removed.ExitCode -ne 0 -or (Test-Path -LiteralPath $installed.FullName)) { throw 'NSIS uninstall failed.' }
+          ./test/windows-install.ps1 -Arch '${{ matrix.arch }}' -Directory release
       - uses: actions/upload-artifact@v4
         with:
           name: release-win-${{ matrix.arch }}
@@ -216,8 +207,9 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm test
-      - run: sudo apt-get update && sudo apt-get install -y binutils fakeroot zstd libarchive-tools xvfb xauth
+      - run: sudo apt-get update && sudo apt-get install -y binutils fakeroot zstd libarchive-tools xvfb xauth weston desktop-file-utils
       - run: xvfb-run --auto-servernum npm run test:desktop
+      - run: bash test/wayland-smoke.sh
       - run: npm run dist:linux
       - run: node test/ocr-smoke.cjs dist/linux-unpacked/resources/ocr
       - name: Verify and stage Linux release assets
@@ -227,7 +219,13 @@ jobs:
           [[ "$(dpkg-deb -f "dist/MT-Aigis-${version}-linux-x64.deb" Architecture)" == amd64 ]]
           bsdtar -xOf "dist/MT-Aigis-${version}-linux-x64.pkg.tar.zst" .PKGINFO | grep -Fx 'arch = x86_64'
           mkdir release
-          for target in linux-x64-deb linux-x64-pacman; do
+          image="$PWD/dist/MT-Aigis-${version}-linux-x64.AppImage"
+          scratch="$(mktemp -d)/游戏 テスト & (1)"
+          mkdir -p "$scratch"
+          (cd "$scratch" && "$image" --appimage-extract > /dev/null)
+          node test/ocr-smoke.cjs "$scratch/squashfs-root/resources/ocr"
+          desktop-file-validate "$scratch"/squashfs-root/*.desktop
+          for target in linux-x64-deb linux-x64-pacman linux-x64-appimage; do
             node scripts/desktop-release.js create dist "$target"
             files="$(node scripts/desktop-release.js verify-target dist "$target")"
             while IFS= read -r name; do cp "dist/$name" release/; done <<< "$files"
@@ -246,6 +244,7 @@ jobs:
       matrix:
         image: ['ubuntu:22.04', 'ubuntu:24.04', 'ubuntu:26.04', 'debian:12', 'debian:13', 'archlinux:latest']
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           name: release-linux-x64
@@ -254,7 +253,7 @@ jobs:
         env:
           IMAGE: ${{ matrix.image }}
         run: |
-          docker run --rm --volume "$PWD/packages:/packages:ro" "$IMAGE" bash -euc '
+          docker run --rm --volume "$PWD/.github/assets/notice-translation.png:/notice.png:ro" --volume "$PWD/packages:/packages:ro" "$IMAGE" bash -euc '
             if command -v pacman >/dev/null; then
               # Docker already filters syscalls. The downloader cannot install a nested filter on every runner.
               pacman -Syu --noconfirm --disable-sandbox-syscalls --needed desktop-file-utils
@@ -267,8 +266,13 @@ jobs:
             desktop-file-validate /usr/share/applications/mt-aigis.desktop
             ldd "$(readlink -f /usr/bin/mt-aigis)" > /tmp/mt-aigis-libraries
             if grep "not found" /tmp/mt-aigis-libraries; then exit 1; fi
+            appdir="$(dirname "$(readlink -f /usr/bin/mt-aigis)")"
+            "$appdir/resources/ocr/mt-ocr" </notice.png >/tmp/recognized.json
+            grep -Fq "キャンペーン" /tmp/recognized.json
             if command -v pacman >/dev/null; then pacman -R --noconfirm mt-aigis; else apt-get remove -y mt-aigis; fi
             test ! -e /usr/share/applications/mt-aigis.desktop
+            test ! -L /usr/bin/mt-aigis
+            test ! -e "$appdir/resources/ocr/mt-ocr"
           '
 
   publish:

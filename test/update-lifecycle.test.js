@@ -494,6 +494,12 @@ test('reveals a verified Linux package without opening it or quitting', async t 
   c.shell.showItemInFolder = file => assert.equal(file, installer);
   c.shell.openPath = () => assert.fail('Linux packages are installed by the system package manager');
   assert.equal((await c.finishUpdateDownload(installer, 'deb')).status, 'package-ready');
+  const portable = installer.replace('.deb', '.AppImage');
+  const revealed = [];
+  c.shell.showItemInFolder = file => revealed.push(file);
+  assert.equal((await c.finishUpdateDownload(portable, 'appimage')).status, 'package-ready');
+  assert.deepEqual(revealed, [portable]);
+  assert.equal(c.updateMessage.key, 'updateAppImageReady');
   assert.equal(h.counts.quit, 0);
   assert.ok(!h.timers.some(timer => timer.delay === 600));
 });

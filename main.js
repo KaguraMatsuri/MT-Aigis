@@ -105,7 +105,10 @@ const QQ_GROUP = '1283962190';
 const GITHUB_REPO = 'https://github.com/KaguraMatsuri/MT-Aigis';
 const GITHUB_RELEASES_API_URL = 'https://api.github.com/repos/KaguraMatsuri/MT-Aigis/releases';
 const GITHUB_RELEASE_API_URL = `${GITHUB_RELEASES_API_URL}/latest`;
-const UPDATE_TARGET = desktopUpdateTarget(process.platform, process.arch, process.platform === 'linux' ? readLinuxDistribution() : '');
+const UPDATE_TARGET = desktopUpdateTarget(
+  process.platform, process.arch, process.platform === 'linux' ? readLinuxDistribution() : '',
+  Boolean(process.env.APPIMAGE && process.env.APPDIR && path.dirname(process.execPath) === process.env.APPDIR)
+);
 const GAME_NEWS_CACHE_MS = 30 * 60 * 1000;
 const GAME_NEWS_LIMIT = 3;
 const TELEMETRY_ENDPOINT = process.env.MT_AIGIS_TELEMETRY_ENDPOINT ||
@@ -187,6 +190,7 @@ const APP_TEXT = {
     updateDeferred: '已暂缓本次更新',
     updateOpening: '正在打开安装器',
     updateOpened: '安装器已打开',
+    updateAppImageReady: '下载已验证。 {file}',
     updatePackageReady: '下载已验证。请用系统软件包管理器安装 {file}。',
     updateUnsupported: '当前系统没有可用的应用内更新通道。',
     updateLegacyArchived: 'Windows 32 位版已归档，应用内更新已停止。',
@@ -228,6 +232,7 @@ const APP_TEXT = {
     updateDeferred: '已暫緩本次更新',
     updateOpening: '正在開啟安裝程式',
     updateOpened: '安裝程式已開啟',
+    updateAppImageReady: '下載已驗證。 {file}',
     updatePackageReady: '下載已驗證。請使用系統套件管理員安裝 {file}。',
     updateUnsupported: '目前系統沒有可用的應用程式內更新管道。',
     updateLegacyArchived: 'Windows 32 位元版已封存，應用程式內更新已停止。',
@@ -269,6 +274,7 @@ const APP_TEXT = {
     updateDeferred: 'Update postponed for this launch',
     updateOpening: 'Opening installer',
     updateOpened: 'Installer opened',
+    updateAppImageReady: 'Download verified. {file}',
     updatePackageReady: 'Download verified. Install {file} with your system package manager.',
     updateUnsupported: 'In-app updates are unavailable for this system.',
     updateLegacyArchived: 'The 32-bit Windows build is archived and in-app updates have ended.',
@@ -310,6 +316,7 @@ const APP_TEXT = {
     updateDeferred: '今回の更新を延期しました',
     updateOpening: 'インストーラを開いています',
     updateOpened: 'インストーラを開きました',
+    updateAppImageReady: 'ダウンロードを確認しました。 {file}',
     updatePackageReady: 'ダウンロードを確認しました。システムのパッケージマネージャーで {file} をインストールしてください。',
     updateUnsupported: 'このシステムではアプリ内アップデートを利用できません。',
     updateLegacyArchived: 'Windows 32 ビット版はアーカイブされ、アプリ内アップデートを終了しました。',
@@ -1098,6 +1105,7 @@ async function downloadUpdatePackage({ version, asset }) {
     if (!matchesSha512(digest.digest('base64'), asset.sha512)) {
       throw new Error('update checksum mismatch');
     }
+    if (asset.packageType === 'appimage') fs.chmodSync(tempPath, 0o700);
     fs.renameSync(tempPath, finalPath);
     if (asset.packageType === 'exe') await verifyWindowsInstaller(finalPath);
     return finalPath;
@@ -1115,9 +1123,9 @@ async function downloadUpdatePackage({ version, asset }) {
 }
 
 async function finishUpdateDownload(installerPath, packageType) {
-  if (packageType === 'deb' || packageType === 'pacman') {
+  if (packageType === 'deb' || packageType === 'pacman' || packageType === 'appimage') {
     shell.showItemInFolder(installerPath);
-    setUpdateState('package-ready', 'updatePackageReady', {}, { file: path.basename(installerPath) });
+    setUpdateState('package-ready', packageType === 'appimage' ? 'updateAppImageReady' : 'updatePackageReady', {}, { file: path.basename(installerPath) });
     return updateState;
   }
   setUpdateState('opening', 'updateOpening');

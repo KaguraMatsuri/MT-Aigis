@@ -409,3 +409,22 @@ test('rejects malformed manifest fields before creating directories or starting 
   assert.equal(requests, 0); assert.equal(fs.existsSync(h.downloads), false);
   assert.equal(h.removed.length, 0); assert.equal(h.timers.length, 0);
 });
+
+test('only verified AppImage downloads receive owner execute permission', async () => {
+  const chunk = Buffer.from('AppImage fixture');
+  const sha512 = crypto.createHash('sha512').update(chunk).digest('base64');
+  const asset = { name: 'MT-Aigis-2.0.0-linux-x64.AppImage', packageType: 'appimage', size: chunk.length, sha512 };
+  for (const valid of [false, true]) {
+    const h = harness({ body: bufferedSource(1, chunk), totalBytes: chunk.length });
+    const modes = [];
+    h.context.fs.chmodSync = (file, mode) => { modes.push(mode); fs.chmodSync(file, mode); };
+    const task = h.context.downloadUpdatePackage({ version: '2.0.0', asset: { ...asset, sha512: valid ? sha512 : '' } });
+    if (valid) {
+      assert.deepEqual(fs.readFileSync(await task), chunk);
+      assert.deepEqual(modes, [0o700]);
+    } else {
+      await assert.rejects(task, /checksum/);
+      assert.deepEqual(modes, []);
+    }
+  }
+});

@@ -81,6 +81,10 @@ async function smoke() {
   const config = await run("window.mtAigis.invoke('config:get')");
   const mac = process.platform === 'darwin';
   assert.equal(config.desktop.platform, process.platform);
+  if (process.platform === 'linux' && app.commandLine.getSwitchValue('ozone-platform') === 'wayland') {
+    assert.equal(config.desktop.miniWindow, false);
+    assert.equal(config.desktop.alwaysOnTop, false);
+  }
   assert.equal(window.webContents.getBackgroundThrottling(), !mac);
   assert.equal(config.storage.healthy, true);
   if (process.env.MT_AIGIS_TEST_STORAGE) {
@@ -205,7 +209,7 @@ async function smoke() {
     await until(() => run("document.getElementById('story-skip-key').textContent === 'F12'"));
     for (const width of [640, 700, 768, 800, 1320]) {
       await debuggerSession.sendCommand('Emulation.setDeviceMetricsOverride', {
-        width, height: 620, deviceScaleFactor: 1, mobile: false,
+        width, height: 620, deviceScaleFactor: width === 768 ? 1.5 : width === 1320 ? 2 : 1, mobile: false,
       });
       await until(() => run(`innerWidth === ${width}`));
       for (const language of ['zh', 'zh-Hant', 'en', 'ja']) {
