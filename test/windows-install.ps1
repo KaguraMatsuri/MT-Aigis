@@ -19,8 +19,31 @@ $sentinel = New-Item -ItemType File -Path (Join-Path $parent 'keep.txt')
 
 function Install-AigisFixture([string]$File, [string]$Arguments) {
   $result = Start-Process -FilePath $File -ArgumentList "/S /currentuser $Arguments" -PassThru -Wait
+  if ($result.ExitCode -eq 0 -and (Test-Path -LiteralPath $exe)) { return }
+
+  # electron-builder stores InstallLocation under the same GUID as the uninstall entry.
+  $registry = @(foreach ($hive in 'HKCU:', 'HKLM:') {
+    Get-ItemProperty -Path "$hive\Software\Microsoft\Windows\CurrentVersion\Uninstall\*" -ErrorAction SilentlyContinue |
+      Where-Object { $_.DisplayName -like "$product*" } |
+      Select-Object PSPath, DisplayVersion, DisplayIcon, UninstallString, @{
+        Name = 'InstallLocation'
+        Expression = { Get-ItemPropertyValue -LiteralPath "$hive\Software\$($_.PSChildName)" -Name InstallLocation -ErrorAction SilentlyContinue }
+      }
+  })
+  $roots = @($location, "$env:LOCALAPPDATA\Programs\$product") + @($registry.InstallLocation)
+  [ordered]@{
+    File = $File
+    ExitCode = $result.ExitCode
+    Expected = $exe
+    DirectoryExists = Test-Path -LiteralPath $location -PathType Container
+    Registry = $registry
+    Files = @(foreach ($root in ($roots | Where-Object { $_ } | Sort-Object -Unique)) {
+      Get-ChildItem -LiteralPath $root -Force -ErrorAction SilentlyContinue | Select-Object -ExpandProperty FullName
+    })
+    Executables = @(Get-ChildItem -LiteralPath $parent -Filter '*.exe' -Recurse -ErrorAction SilentlyContinue | Select-Object -ExpandProperty FullName)
+  } | ConvertTo-Json -Depth 4 -Compress | Write-Host
   if ($result.ExitCode -ne 0) { throw "$File ($($result.ExitCode))" }
-  if (!(Test-Path -LiteralPath $exe)) { throw $exe }
+  throw $exe
 }
 
 $vault = Join-Path $profileDir 'secure/vault.json'
