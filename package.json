@@ -15,7 +15,7 @@
     "release:manifest": "node scripts/prepare-release-manifest.js dist/latest-mac.yml",
     "release:verify": "node scripts/verify-release-artifacts.js dist/latest-mac.yml dist",
     "dist:win:x64": "electron-builder --win nsis --x64 --publish never",
-    "dist:win:arm64": "electron-builder --win nsis --arm64 --publish never",
+    "dist:win:arm64": "node scripts/build-windows-arm64.js --win nsis --arm64 --publish never",
     "dist:win:ia32": "node scripts/build-windows-legacy.js",
     "dist:linux": "electron-builder --linux deb pacman AppImage --x64 --publish never",
     "dist:mac": "electron-builder --mac --arm64 -c.mac.icon=resources/icon.png",

@@ -43,23 +43,29 @@ function Install-AigisFixture([string]$File, [string]$Arguments) {
     Executables = @(Get-ChildItem -LiteralPath $parent -Filter '*.exe' -Recurse -ErrorAction SilentlyContinue | Select-Object -ExpandProperty FullName)
   } | ConvertTo-Json -Depth 4 -Compress | Write-Host
   if ($result.ExitCode -ne 0) { throw "$File ($($result.ExitCode))" }
+  # Only the pinned 1.9.0 ARM64 installer can leave this registered, incomplete install.
+  if ($Upgrade -and $Arch -eq 'arm64' -and $File -eq $old -and
+      $registry.Count -eq 1 -and $registry[0].DisplayVersion -eq '1.9.0' -and
+      $registry[0].InstallLocation -eq $location -and
+      (Test-Path -LiteralPath (Join-Path $location "Uninstall $product.exe")) -and
+      (Test-Path -LiteralPath (Join-Path $location 'resources/app.asar'))) { return }
   throw $exe
 }
 
 $vault = Join-Path $profileDir 'secure/vault.json'
 $config = Join-Path $profileDir 'secure/config.enc'
 $keyFile = Join-Path $profileDir 'secure/desktop-key.enc'
-function Test-AigisStartup {
-  $app = Start-Process -FilePath $exe -ArgumentList '--host-resolver-rules="MAP * ~NOTFOUND"' -PassThru
+function Test-AigisStartup([string]$Program, [switch]$RequireVault) {
+  $app = Start-Process -FilePath $Program -ArgumentList '--host-resolver-rules="MAP * ~NOTFOUND"' -PassThru
   try {
     for ($i = 0; $i -lt 60; $i++) {
       $app.Refresh()
-      if ($app.HasExited) { throw $exe }
-      if ($app.MainWindowHandle -ne [IntPtr]::Zero -and (!$Upgrade -or (Test-Path $vault))) { break }
+      if ($app.HasExited) { throw $Program }
+      if ($app.MainWindowHandle -ne [IntPtr]::Zero -and (!$RequireVault -or (Test-Path $vault))) { break }
       Start-Sleep -Seconds 1
     }
-    if ($app.MainWindowHandle -eq [IntPtr]::Zero -or ($Upgrade -and !(Test-Path $vault))) { throw $exe }
-    if (!$app.CloseMainWindow() -or !$app.WaitForExit(30000)) { throw $exe }
+    if ($app.MainWindowHandle -eq [IntPtr]::Zero -or ($RequireVault -and !(Test-Path $vault))) { throw $Program }
+    if (!$app.CloseMainWindow() -or !$app.WaitForExit(30000)) { throw $Program }
   } finally {
     if (!$app.HasExited) { $app.Kill($true) }
   }
@@ -75,6 +81,17 @@ if ($Upgrade) {
   Invoke-WebRequest "https://github.com/KaguraMatsuri/MT-Aigis/releases/download/v1.9.0/MT-Aigis-1.9.0-win-$Arch-setup.exe" -OutFile $old
   if ((Get-FileHash $old).Hash -ne $hashes[$Arch]) { throw $old }
   Install-AigisFixture $old "/D=$location"
+  $previousExe = $exe
+  if ($Arch -eq 'arm64' -and !(Test-Path -LiteralPath $exe)) {
+    # Run the original payload separately. Only the new installer may repair $location.
+    $source = Join-Path $env:RUNNER_TEMP 'previous-arm64'
+    7z.exe e $old '-ir!app-arm64.7z' "-o$source" -y | Out-Null
+    if ($LASTEXITCODE) { exit $LASTEXITCODE }
+    7z.exe x (Join-Path $source 'app-arm64.7z') "-o$source" -y | Out-Null
+    if ($LASTEXITCODE) { exit $LASTEXITCODE }
+    $previousExe = Join-Path $source "$product.exe"
+    if ((Get-FileHash -LiteralPath $previousExe).Hash -ne 'f657101c44e83b0a209ef6fe5c0369d06e255c593e542536c742045d36752c13') { throw $previousExe }
+  }
   New-Item -ItemType Directory -Path $profileDir -Force | Out-Null
   # A clean offline launch need not save any settings. Seed a legacy profile for the old app to migrate.
   $fixture = @'
@@ -86,14 +103,9 @@ require('node:fs').writeFileSync(path.join(profile, 'credentials.json'), JSON.st
 '@
   node -e $fixture $profileDir
   if ($LASTEXITCODE) { exit $LASTEXITCODE }
-  Test-AigisStartup
+  Test-AigisStartup $previousExe -RequireVault
   $before = Get-FileHash -LiteralPath $vault,$config,$keyFile
   Install-AigisFixture $setup[0].FullName '--updated'
-  $unpacked = @(Get-ChildItem -LiteralPath $Directory -Directory -Filter '*-unpacked')
-  if ($unpacked.Count -ne 1) { throw $Directory }
-  $bundle = 'resources/app.asar'
-  if ((Get-FileHash -LiteralPath (Join-Path $unpacked[0].FullName $bundle)).Hash -ne
-      (Get-FileHash -LiteralPath (Join-Path $location $bundle)).Hash) { throw $bundle }
   foreach ($item in $before) {
     if ((Get-FileHash -LiteralPath $item.Path).Hash -ne $item.Hash) { throw $item.Path }
   }
@@ -101,18 +113,43 @@ require('node:fs').writeFileSync(path.join(profile, 'credentials.json'), JSON.st
   Install-AigisFixture $setup[0].FullName "/D=$location"
 }
 
-Test-AigisStartup
-$ocr = Join-Path $location 'resources/ocr'
-$libraries = @('msvcp140.dll', 'msvcp140_1.dll', 'vcruntime140.dll')
-if ($Arch -eq 'x64') { $libraries += 'vcruntime140_1.dll' }
-foreach ($library in $libraries) {
-  if (!(Test-Path -LiteralPath (Join-Path $ocr $library))) { throw $library }
+function Test-AigisInstallation([switch]$ExistingProfile) {
+  if ($Upgrade) {
+    $unpacked = @(Get-ChildItem -LiteralPath $Directory -Directory -Filter '*-unpacked')
+    if ($unpacked.Count -ne 1) { throw $Directory }
+    $root = $unpacked[0].FullName
+    $files = @('resources/app.asar')
+    if ($Arch -eq 'arm64') {
+      $files += Get-ChildItem -LiteralPath $root -Recurse -File |
+        Where-Object { $_.Extension -in '.exe', '.dll' } |
+        ForEach-Object { [IO.Path]::GetRelativePath($root, $_.FullName) }
+    }
+    foreach ($file in $files) {
+      if ((Get-FileHash -LiteralPath (Join-Path $root $file)).Hash -ne
+          (Get-FileHash -LiteralPath (Join-Path $location $file)).Hash) { throw $file }
+    }
+  }
+  Test-AigisStartup $exe -RequireVault:$ExistingProfile
+  $ocr = Join-Path $location 'resources/ocr'
+  $libraries = @('msvcp140.dll', 'msvcp140_1.dll', 'vcruntime140.dll')
+  if ($Arch -eq 'x64') { $libraries += 'vcruntime140_1.dll' }
+  foreach ($library in $libraries) {
+    if (!(Test-Path -LiteralPath (Join-Path $ocr $library))) { throw $library }
+  }
+  node test/ocr-smoke.cjs $ocr
+  if ($LASTEXITCODE) { exit $LASTEXITCODE }
+  $uninstaller = @(Get-ChildItem -LiteralPath $location -Filter 'Uninstall *.exe')
+  if ($uninstaller.Count -ne 1) { throw $location }
+  $removed = Start-Process -FilePath $uninstaller[0].FullName -ArgumentList '/S' -Wait -PassThru
+  if ($removed.ExitCode -ne 0 -or (Test-Path -LiteralPath $exe) -or (Test-Path -LiteralPath $ocr) -or
+      !(Test-Path -LiteralPath $sentinel.FullName)) { throw $location }
+  if ($ExistingProfile -and (!(Test-Path $vault) -or !(Test-Path $config) -or !(Test-Path $keyFile))) { throw $profileDir }
 }
-node test/ocr-smoke.cjs $ocr
-if ($LASTEXITCODE) { exit $LASTEXITCODE }
-$uninstaller = @(Get-ChildItem -LiteralPath $location -Filter 'Uninstall *.exe')
-if ($uninstaller.Count -ne 1) { throw $location }
-$removed = Start-Process -FilePath $uninstaller[0].FullName -ArgumentList '/S' -Wait -PassThru
-if ($removed.ExitCode -ne 0 -or (Test-Path -LiteralPath $exe) -or (Test-Path -LiteralPath $ocr) -or
-    !(Test-Path -LiteralPath $sentinel.FullName)) { throw $location }
-if ($Upgrade -and (!(Test-Path $vault) -or !(Test-Path $config) -or !(Test-Path $keyFile))) { throw $profileDir }
+
+Test-AigisInstallation -ExistingProfile:$Upgrade
+if ($Upgrade -and $Arch -eq 'arm64') {
+  # Verify a fresh install without the migrated profile or the previous installation.
+  Rename-Item -LiteralPath $profileDir -NewName "$product-recovered"
+  Install-AigisFixture $setup[0].FullName "/D=$location"
+  Test-AigisInstallation
+}
